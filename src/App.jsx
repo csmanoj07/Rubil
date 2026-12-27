@@ -419,16 +419,25 @@ export default function App() {
               <div style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.08em', color: '#a7f3d0', fontWeight: 700 }}>
                 Your Trust Rating
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: '6px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
                 <div style={{ fontSize: '40px', fontWeight: 900, letterSpacing: '-0.03em' }}>
                   {trustRating}{trustRating !== '—' ? '%' : ''}
                 </div>
-                <div style={{ textAlign: 'right', fontSize: '12px', color: '#cbd5e1' }}>
-                  <div>Borrowed: <strong style={{ color: '#fff' }}>{formatINR(totalEligibleAmount)}</strong></div>
-                  <div>Lent: <strong style={{ color: '#6ee7b7' }}>{formatINR(totalLendingAmount)}</strong></div>
+                <div style={{ fontSize: '12px', color: '#a7f3d0', background: 'rgba(16,185,129,0.18)', padding: '5px 10px', borderRadius: '999px', fontWeight: 700 }}>
+                  {eligibleLoans.length} Active Loans
                 </div>
               </div>
-              <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid rgba(255,255,255,0.14)', display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#cbd5e1' }}>
+              <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid rgba(255,255,255,0.14)', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div style={{ background: 'rgba(255,255,255,0.08)', borderRadius: '10px', padding: '10px' }}>
+                  <div style={{ fontSize: '11px', color: '#cbd5e1' }}>Total Borrowed</div>
+                  <div style={{ fontSize: '16px', fontWeight: 800, color: '#fff', marginTop: '2px' }}>{formatINR(totalEligibleAmount)}</div>
+                </div>
+                <div style={{ background: 'rgba(255,255,255,0.08)', borderRadius: '10px', padding: '10px' }}>
+                  <div style={{ fontSize: '11px', color: '#cbd5e1' }}>Total Lent</div>
+                  <div style={{ fontSize: '16px', fontWeight: 800, color: '#6ee7b7', marginTop: '2px' }}>{formatINR(totalLendingAmount)}</div>
+                </div>
+              </div>
+              <div style={{ marginTop: '10px', display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#cbd5e1' }}>
                 <span>Current • Timely 100%</span>
                 <span>Delayed 50%</span>
                 <span>Settlement 25%</span>
@@ -733,7 +742,22 @@ export default function App() {
       </main>
 
       {/* Bottom Navigation */}
-      <nav style={s.nav}>
+      <nav
+        style={{
+          ...s.nav,
+          width: '100%',
+          maxWidth: '540px',
+          left: '50%',
+          right: 'auto',
+          transform: 'translateX(-50%)',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(4, 1fr)',
+          gap: '4px',
+          padding: '8px 10px 14px',
+          boxSizing: 'border-box',
+          boxShadow: '0 -2px 12px rgba(15,23,42,0.08)',
+        }}
+      >
         {[
           { id: 'dashboard', label: 'Dashboard' },
           { id: 'request', label: '+ Request' },
@@ -745,13 +769,16 @@ export default function App() {
             type="button"
             onClick={() => setActiveTab(item.id)}
             style={{
-              background: 'none',
+              background: activeTab === item.id ? '#0f172a' : 'transparent',
               border: 'none',
-              fontSize: '13px',
-              fontWeight: activeTab === item.id ? 800 : 600,
-              color: activeTab === item.id ? '#0f172a' : '#64748b',
+              borderRadius: '10px',
+              fontSize: '12px',
+              fontWeight: activeTab === item.id ? 700 : 600,
+              color: activeTab === item.id ? '#ffffff' : '#64748b',
               cursor: 'pointer',
-              padding: '4px 8px',
+              padding: '9px 4px',
+              textAlign: 'center',
+              whiteSpace: 'nowrap',
             }}
           >
             {item.label}
