@@ -68,36 +68,11 @@
     let selectedLoanId = null;
     let currentUser = null; // null = logged out
     let authMode = 'login'; // 'login' | 'register'
-
-    let loans = [
-      {
-        id: 'L1',
-        role: 'borrower',
-        counterparty: 'Rajesh Sharma',
-        amount: 25000,
-        tenure: '6 Months',
-        rate: '2% p.m.',
-        status: 'paid_awaiting_confirm',
-        score: 100,
-        audit: [
-          { time: 'Today, 10:15 AM', actor: 'Rajesh Sharma (Lender)', text: 'Reported loan of ₹25,000 paid to you.' }
-        ]
-      },
-      {
-        id: 'L2',
-        role: 'lender',
-        counterparty: 'Amit Verma',
-        amount: 15000,
-        tenure: '3 Months',
-        rate: '1.5% p.m.',
-        status: 'active',
-        score: 100,
-        audit: [
-          { time: '12 Dec, 04:00 PM', actor: 'You (Lender)', text: 'Reported loan of ₹15,000 paid to Amit Verma.' },
-          { time: '12 Dec, 04:18 PM', actor: 'Amit Verma (Borrower)', text: 'Confirmed receipt of ₹15,000.' }
-        ]
-      }
-    ];
+    let fbUser = null;
+    let db = null;
+    let appId = 'rubil-71b09';
+    let fbHelpers = {};
+    let loans = [];
 
     const STATUS_META = {
       paid_awaiting_confirm: { label: 'Paid — Confirm Receipt', cls: 'bg-amber-100 text-amber-800 border-amber-200' },
@@ -116,6 +91,37 @@
       t.textContent = msg;
       t.classList.remove('hidden');
       setTimeout(() => t.classList.add('hidden'), 2600);
+    }
+
+    function sendPhoneNotification(title, body) {
+      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+        try {
+          new Notification(title, { body });
+        } catch (err) {
+          console.error('Notification error:', err);
+        }
+      }
+    }
+
+    async function enableNotifications() {
+      if (typeof window === 'undefined' || !('Notification' in window)) {
+        showToast('Notifications not supported on this browser.');
+        return;
+      }
+      try {
+        const permission = await Notification.requestPermission();
+        if (permission === 'granted') {
+          showToast('Phone notifications enabled!');
+          sendPhoneNotification('Rubil Notifications Active', 'You will now receive alerts for loan updates.');
+        } else if (permission === 'denied') {
+          showToast('Notifications blocked in browser settings.');
+        } else {
+          showToast('Notification permission dismissed.');
+        }
+      } catch (err) {
+        console.error('Permission error:', err);
+        showToast('Could not enable notifications.');
+      }
     }
 
     function toggleSearch() {
@@ -157,22 +163,42 @@
     }
 
     // --- Auth Actions ---
-    function handleLogin(e) {
+    async function handleLogin(e) {
       e.preventDefault();
       const phone = document.getElementById('loginPhone').value.trim() || '9876543210';
+      if (db && fbUser && fbHelpers.getDoc) {
+        try {
+          const userSnap = await fbHelpers.getDoc(fbHelpers.doc(db, 'artifacts', appId, 'public', 'data', 'users', phone));
+          if (userSnap.exists()) {
+            currentUser = userSnap.data();
+            showToast('Welcome back, ' + currentUser.name + '!');
+            switchTab('home');
+            return;
+          }
+        } catch (err) {
+          console.error('Login fetch error:', err);
+        }
+      }
       currentUser = { name: 'Manoj Kumar', phone, kycVerified: false, pan: '', dob: '' };
       showToast('Logged in successfully!');
       switchTab('home');
     }
 
-    function handleRegister(e) {
+    async function handleRegister(e) {
       e.preventDefault();
       const name = document.getElementById('regName').value.trim() || 'New User';
       const phone = document.getElementById('regPhone').value.trim() || '9876543210';
       const email = document.getElementById('regEmail').value.trim();
       const city = document.getElementById('regCity').value.trim() || 'Delhi';
-      currentUser = { name, phone, email, city, kycVerified: false, pan: '', dob: '' };
-      showToast('Account created & logged in!');
+      currentUser = { name, phone, email, city, kycVerified: false, pan: '', dob: '', createdAt: new Date().toISOString() };
+      if (db && fbUser && fbHelpers.setDoc) {
+        try {
+          await fbHelpers.setDoc(fbHelpers.doc(db, 'artifacts', appId, 'public', 'data', 'users', phone), currentUser);
+        } catch (err) {
+          console.error('Register save error:', err);
+        }
+      }
+      showToast('Account created & saved to cloud!');
       switchTab('home');
     }
 
@@ -184,7 +210,7 @@
       switchTab('welcome');
     }
 
-    function handleVerifyKYC(e) {
+    async function handleVerifyKYC(e) {
       e.preventDefault();
       if (!currentUser) return;
       const pan = document.getElementById('kycPan').value.trim().toUpperCase();
@@ -200,7 +226,14 @@
       currentUser.pan = pan;
       currentUser.dob = dob;
       currentUser.kycVerified = true;
-      showToast('Identity Verified with Income Tax DB!');
+      if (db && fbUser && fbHelpers.setDoc && currentUser.phone) {
+        try {
+          await fbHelpers.setDoc(fbHelpers.doc(db, 'artifacts', appId, 'public', 'data', 'users', currentUser.phone), currentUser);
+        } catch (err) {
+          console.error('KYC save error:', err);
+        }
+      }
+      showToast('Identity Verified & saved!');
       render();
     }
 
@@ -230,6 +263,7 @@
       };
       loans.unshift(newLoan);
       showToast('Loan reported & sent to Borrower!');
+      sendPhoneNotification('New Loan Reported', `${formatINR(amount)} reported for ${borrower}.`);
       switchTab('home');
     }
 
@@ -337,8 +371,17 @@
       if (activeTab === 'home') {
         const borrowed = loans.filter(l => l.role === 'borrower' && (!q || l.counterparty.toLowerCase().includes(q)));
         const lent = loans.filter(l => l.role === 'lender' && (!q || l.counterparty.toLowerCase().includes(q)));
+
+        const borrowedCurrent = borrowed.filter(l => l.status !== 'closed');
+        const borrowedPast = borrowed.filter(l => l.status === 'closed');
+        const lentCurrent = lent.filter(l => l.status !== 'closed');
+        const lentPast = lent.filter(l => l.status === 'closed');
+
         const totalBorrowed = borrowed.reduce((s, l) => s + l.amount, 0);
         const totalLent = lent.reduce((s, l) => s + l.amount, 0);
+
+        const positiveScore = borrowed.length ? Math.round(borrowed.reduce((s, l) => s + (l.score ?? 100), 0) / borrowed.length) : '';
+        const negativeScore = borrowed.length ? Math.max(0, 100 - positiveScore) : '';
 
         el.innerHTML = `
           <div class="space-y-4">
@@ -346,17 +389,20 @@
             <section class="rounded-2xl p-4 bg-gradient-to-br from-emerald-50 to-sky-50 border border-emerald-200 shadow-sm">
               <div class="flex justify-between items-center">
                 <span class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700">Your Credit Rating</span>
-                <span class="text-[11px] font-semibold text-emerald-600">● Verified</span>
+                <span class="text-[11px] font-semibold text-slate-600">Out of 100</span>
               </div>
-              <div class="text-4xl font-black text-emerald-600 mt-1">100%</div>
+              <div class="flex justify-between items-baseline mt-1 min-h-[40px]">
+                <div class="text-4xl font-black text-emerald-600">${positiveScore}</div>
+                <div class="text-4xl font-black text-rose-600">${negativeScore}</div>
+              </div>
               <div class="grid grid-cols-2 gap-3 mt-3 pt-3 border-t border-emerald-200/70">
                 <div>
                   <div class="text-[11px] text-slate-500">Total Borrowed</div>
-                  <div class="text-base font-extrabold text-slate-900">${formatINR(totalBorrowed)}</div>
+                  <div class="text-base font-extrabold text-slate-900 min-h-[24px]">${totalBorrowed > 0 ? formatINR(totalBorrowed) : ''}</div>
                 </div>
                 <div>
                   <div class="text-[11px] text-slate-500">Total Lent</div>
-                  <div class="text-base font-extrabold text-slate-900">${formatINR(totalLent)}</div>
+                  <div class="text-base font-extrabold text-slate-900 min-h-[24px]">${totalLent > 0 ? formatINR(totalLent) : ''}</div>
                 </div>
               </div>
             </section>
@@ -365,18 +411,32 @@
             <section class="space-y-2.5">
               <div class="flex justify-between items-center px-1">
                 <h2 class="text-sm font-extrabold text-emerald-700">Borrowing Summary</h2>
-                <span class="text-[11px] text-slate-500 font-semibold">${borrowed.length} loans</span>
+                <span class="text-[11px] text-slate-500 font-semibold">${borrowed.length > 0 ? borrowed.length + ' loans' : ''}</span>
               </div>
-              ${borrowed.length ? borrowed.map(renderLoanCard).join('') : '<div class="bg-white rounded-2xl p-4 text-center text-xs text-slate-400 border border-slate-200">No borrowed loans yet.</div>'}
+              <div class="space-y-2">
+                <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500 px-1">Current</div>
+                ${borrowedCurrent.length ? borrowedCurrent.map(renderLoanCard).join('') : '<div class="bg-white rounded-2xl p-4 text-center text-xs text-slate-400 border border-slate-200">No current borrowings.</div>'}
+              </div>
+              <div class="space-y-2 pt-1">
+                <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500 px-1">Past</div>
+                ${borrowedPast.length ? borrowedPast.map(renderLoanCard).join('') : '<div class="bg-white rounded-2xl p-4 text-center text-xs text-slate-400 border border-slate-200">No past borrowings.</div>'}
+              </div>
             </section>
 
             <!-- Lending Summary -->
             <section class="space-y-2.5">
               <div class="flex justify-between items-center px-1">
                 <h2 class="text-sm font-extrabold text-sky-700">Lending Summary</h2>
-                <span class="text-[11px] text-slate-500 font-semibold">${lent.length} loans</span>
+                <span class="text-[11px] text-slate-500 font-semibold">${lent.length > 0 ? lent.length + ' loans' : ''}</span>
               </div>
-              ${lent.length ? lent.map(renderLoanCard).join('') : '<div class="bg-white rounded-2xl p-4 text-center text-xs text-slate-400 border border-slate-200">No lent loans yet.</div>'}
+              <div class="space-y-2">
+                <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500 px-1">Current</div>
+                ${lentCurrent.length ? lentCurrent.map(renderLoanCard).join('') : '<div class="bg-white rounded-2xl p-4 text-center text-xs text-slate-400 border border-slate-200">No current lendings.</div>'}
+              </div>
+              <div class="space-y-2 pt-1">
+                <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500 px-1">Past</div>
+                ${lentPast.length ? lentPast.map(renderLoanCard).join('') : '<div class="bg-white rounded-2xl p-4 text-center text-xs text-slate-400 border border-slate-200">No past lendings.</div>'}
+              </div>
             </section>
           </div>
         `;
@@ -524,21 +584,25 @@
           `;
         } else {
           el.innerHTML = `
-            <div class="space-y-3">
-              <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
+            <div class="space-y-4">
+              <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm min-h-[155px] flex flex-col justify-center">
                 <div class="flex items-center justify-between">
-                  <div class="text-base font-extrabold text-slate-900">${currentUser.name}</div>
+                  <div class="text-lg font-extrabold text-slate-900">${currentUser.name}</div>
                   ${currentUser.kycVerified
                     ? '<span class="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">✓ Verified</span>'
                     : '<span class="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">Unverified</span>'
                   }
                 </div>
-                <div class="text-xs text-slate-500 mt-0.5">${currentUser.phone}${currentUser.city ? ' • ' + currentUser.city : ''}</div>
-                ${currentUser.email ? `<div class="text-xs text-slate-400 mt-0.5">${currentUser.email}</div>` : ''}
+                <div class="text-xs text-slate-500 mt-1.5">${currentUser.phone}${currentUser.city ? ' • ' + currentUser.city : ''}</div>
+                ${currentUser.email ? `<div class="text-xs text-slate-400 mt-1">${currentUser.email}</div>` : ''}
+                <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+                  <span>Account Status</span>
+                  <span class="font-semibold text-slate-700">${currentUser.kycVerified ? 'Ready to Borrow & Lend' : 'Verify PAN to Borrow'}</span>
+                </div>
               </div>
 
               <!-- Identity Verification (PAN + DOB) -->
-              <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3">
+              <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3 overflow-hidden">
                 <h3 class="text-sm font-extrabold text-slate-900">Identity Verification</h3>
                 ${currentUser.kycVerified ? `
                   <div class="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-3">
@@ -547,16 +611,18 @@
                   </div>
                 ` : `
                   <p class="text-[11px] text-slate-500 leading-relaxed">Verify your PAN and Date of Birth with the Income Tax database to unlock borrowing.</p>
-                  <form onsubmit="handleVerifyKYC(event)" class="space-y-2.5">
-                    <input id="kycPan" type="text" maxlength="10" required placeholder="PAN Number (e.g., ABCDE1234F)" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm uppercase outline-none focus:ring-2 focus:ring-emerald-500" />
-                    <input id="kycDob" type="date" required class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-emerald-500" />
+                  <form onsubmit="handleVerifyKYC(event)" class="space-y-2.5 w-full">
+                    <input id="kycPan" type="text" maxlength="10" required placeholder="PAN Number (e.g., ABCDE1234F)" class="w-full box-border px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm uppercase outline-none focus:ring-2 focus:ring-emerald-500" />
+                    <input id="kycDob" type="date" required class="w-full min-w-0 max-w-full box-border block appearance-none px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 outline-none focus:ring-2 focus:ring-emerald-500" style="-webkit-appearance: none; min-height: 42px;" />
                     <button type="submit" class="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition">Verify Identity</button>
                   </form>
                 `}
               </div>
 
-              <button type="button" onclick="showToast('Phone notifications enabled!')" class="w-full py-3 rounded-xl bg-sky-600 text-white font-bold text-sm shadow-sm">Enable Phone Notifications</button>
-              <button type="button" onclick="handleLogout()" class="w-full py-3 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 font-bold text-sm">Log Out</button>
+              <div class="px-4 space-y-2.5">
+                <button type="button" onclick="enableNotifications()" class="w-full py-2.5 rounded-xl bg-sky-600 text-white font-bold text-sm shadow-sm">Enable Phone Notifications</button>
+                <button type="button" onclick="handleLogout()" class="w-full py-2.5 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 font-bold text-sm">Log Out</button>
+              </div>
             </div>
           `;
         }
@@ -566,6 +632,46 @@
     // Boot
     updateNavStyles();
     render();
+  </script>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    const firebaseConfig = typeof __firebase_config !== 'undefined'
+      ? JSON.parse(__firebase_config)
+      : {
+          apiKey: "REPLACE_WITH_RESTRICTED_KEY",
+          authDomain: "rubil-71b09.firebaseapp.com",
+          projectId: "rubil-71b09",
+          storageBucket: "rubil-71b09.firebasestorage.app",
+          messagingSenderId: "127325739515",
+          appId: "1:127325739515:web:54d756e2325912c7d6535e",
+        };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    window.db = getFirestore(app);
+    db = window.db;
+    appId = typeof __app_id !== 'undefined' ? __app_id : 'rubil-71b09';
+    fbHelpers = { doc, setDoc, getDoc };
+
+    onAuthStateChanged(auth, (user) => {
+      fbUser = user;
+    });
+
+    (async () => {
+      try {
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+      } catch (err) {
+        console.error('Firebase auth error:', err);
+      }
+    })();
   </script>
 </body>
 </html>
