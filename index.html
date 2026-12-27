@@ -1,16 +1,571 @@
 <!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <meta name="theme-color" content="#0f172a" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <link rel="manifest" href="/manifest.json" />
-    <title>Loan Tracker</title>
-  </head>
-  <body class="bg-slate-50 text-slate-900">
-    <div id="root"></div>
-    <script type="module" src="/src/main.jsx"></script>
-  </body>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="/manifest.json" />
+  <title>Rubil — Transact. Track. Trust.</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+  </style>
+</head>
+<body class="bg-slate-200 min-h-screen flex justify-center">
+  <!-- App Container (Mobile Frame) -->
+  <div class="w-full max-w-[420px] min-h-screen bg-slate-50 shadow-xl relative pb-24">
+    <!-- TOP HEADER (Hidden on Welcome, Register, Login screens before login) -->
+    <header id="topHeader" class="hidden sticky top-0 z-30 bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between shadow-sm">
+      <div onclick="switchTab('home')" class="flex items-center gap-2.5 cursor-pointer">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-600 to-sky-600 flex items-center justify-center text-white font-black text-lg shadow-sm">
+          R
+        </div>
+        <div>
+          <div class="text-base font-extrabold text-slate-900 leading-none">Rubil</div>
+          <div class="text-[11px] text-slate-500 mt-0.5">Transact. Track. Trust.</div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button type="button" onclick="toggleSearch()" aria-label="Search" class="w-9 h-9 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-sm hover:bg-slate-200 transition">
+          🔍
+        </button>
+        <button type="button" onclick="switchTab('alerts')" aria-label="Alerts" class="relative w-9 h-9 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-sm hover:bg-slate-200 transition">
+          🔔
+          <span id="alertBadge" style="display:none;" class="absolute -top-1 -right-1 bg-rose-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-none">0</span>
+        </button>
+        <button type="button" onclick="switchTab('profile')" aria-label="Profile" class="w-9 h-9 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-sm hover:bg-slate-200 transition">
+          👤
+        </button>
+      </div>
+    </header>
+
+    <!-- EXPANDABLE SEARCH BAR -->
+    <div id="searchBar" class="hidden bg-slate-100 px-4 py-2.5 border-b border-slate-200">
+      <input id="searchInput" type="text" oninput="render()" placeholder="Search borrower or lender..." class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+    </div>
+
+    <!-- TOAST MESSAGE -->
+    <div id="toast" class="hidden fixed top-16 left-1/2 -translate-x-1/2 bg-emerald-600 text-white text-xs font-bold px-4 py-2.5 rounded-full shadow-lg z-50"></div>
+
+    <!-- MAIN CONTENT -->
+    <main id="content" class="p-4"></main>
+
+    <!-- BOTTOM FOOTER (Hidden until logged in) -->
+    <footer id="bottomFooter" class="hidden fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[420px] bg-white border-t border-slate-200 px-4 py-3 z-30 shadow-[0_-2px_10px_rgba(15,23,42,0.06)]">
+      <button type="button" onclick="switchTab('report')" class="w-full py-3 rounded-2xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-sm shadow-md transition flex items-center justify-center gap-2">
+        <span class="text-base leading-none">+</span> Report Loan
+      </button>
+    </footer>
+  </div>
+
+  <script>
+    // --- App State ---
+    let activeTab = 'welcome'; // First screen for new users
+    let selectedLoanId = null;
+    let currentUser = null; // null = logged out
+    let authMode = 'login'; // 'login' | 'register'
+
+    let loans = [
+      {
+        id: 'L1',
+        role: 'borrower',
+        counterparty: 'Rajesh Sharma',
+        amount: 25000,
+        tenure: '6 Months',
+        rate: '2% p.m.',
+        status: 'paid_awaiting_confirm',
+        score: 100,
+        audit: [
+          { time: 'Today, 10:15 AM', actor: 'Rajesh Sharma (Lender)', text: 'Reported loan of ₹25,000 paid to you.' }
+        ]
+      },
+      {
+        id: 'L2',
+        role: 'lender',
+        counterparty: 'Amit Verma',
+        amount: 15000,
+        tenure: '3 Months',
+        rate: '1.5% p.m.',
+        status: 'active',
+        score: 100,
+        audit: [
+          { time: '12 Dec, 04:00 PM', actor: 'You (Lender)', text: 'Reported loan of ₹15,000 paid to Amit Verma.' },
+          { time: '12 Dec, 04:18 PM', actor: 'Amit Verma (Borrower)', text: 'Confirmed receipt of ₹15,000.' }
+        ]
+      }
+    ];
+
+    const STATUS_META = {
+      paid_awaiting_confirm: { label: 'Paid — Confirm Receipt', cls: 'bg-amber-100 text-amber-800 border-amber-200' },
+      revision_requested: { label: 'Correction Requested', cls: 'bg-rose-100 text-rose-700 border-rose-200' },
+      active: { label: 'Active / Confirmed', cls: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
+      closed: { label: 'Closed & Repaid', cls: 'bg-slate-200 text-slate-700 border-slate-300' }
+    };
+
+    function formatINR(num) {
+      return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Number(num) || 0);
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      if (!t) return;
+      t.textContent = msg;
+      t.classList.remove('hidden');
+      setTimeout(() => t.classList.add('hidden'), 2600);
+    }
+
+    function toggleSearch() {
+      const bar = document.getElementById('searchBar');
+      if (bar) bar.classList.toggle('hidden');
+    }
+
+    function switchTab(tab, loanId = null) {
+      activeTab = tab;
+      selectedLoanId = loanId;
+      updateNavStyles();
+      render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function updateNavStyles() {
+      const pendingCount = loans.filter(l => l.status === 'revision_requested' || l.status === 'paid_awaiting_confirm').length;
+      const badge = document.getElementById('alertBadge');
+      if (badge) {
+        badge.textContent = pendingCount;
+        badge.style.display = pendingCount > 0 ? 'inline-block' : 'none';
+      }
+      const header = document.getElementById('topHeader');
+      if (header) {
+        if (!currentUser) {
+          header.classList.add('hidden');
+        } else {
+          header.classList.remove('hidden');
+        }
+      }
+      const footer = document.getElementById('bottomFooter');
+      if (footer) {
+        if (currentUser) {
+          footer.classList.remove('hidden');
+        } else {
+          footer.classList.add('hidden');
+        }
+      }
+    }
+
+    // --- Auth Actions ---
+    function handleLogin(e) {
+      e.preventDefault();
+      const phone = document.getElementById('loginPhone').value.trim() || '9876543210';
+      currentUser = { name: 'Manoj Kumar', phone, kycVerified: false, pan: '', dob: '' };
+      showToast('Logged in successfully!');
+      switchTab('home');
+    }
+
+    function handleRegister(e) {
+      e.preventDefault();
+      const name = document.getElementById('regName').value.trim() || 'New User';
+      const phone = document.getElementById('regPhone').value.trim() || '9876543210';
+      const email = document.getElementById('regEmail').value.trim();
+      const city = document.getElementById('regCity').value.trim() || 'Delhi';
+      currentUser = { name, phone, email, city, kycVerified: false, pan: '', dob: '' };
+      showToast('Account created & logged in!');
+      switchTab('home');
+    }
+
+    function handleLogout() {
+      currentUser = null;
+      const bar = document.getElementById('searchBar');
+      if (bar) bar.classList.add('hidden');
+      showToast('Logged out.');
+      switchTab('welcome');
+    }
+
+    function handleVerifyKYC(e) {
+      e.preventDefault();
+      if (!currentUser) return;
+      const pan = document.getElementById('kycPan').value.trim().toUpperCase();
+      const dob = document.getElementById('kycDob').value;
+      if (!pan || pan.length !== 10) {
+        showToast('Enter a valid 10-character PAN.');
+        return;
+      }
+      if (!dob) {
+        showToast('Select your Date of Birth.');
+        return;
+      }
+      currentUser.pan = pan;
+      currentUser.dob = dob;
+      currentUser.kycVerified = true;
+      showToast('Identity Verified with Income Tax DB!');
+      render();
+    }
+
+    // --- Loan Actions ---
+    function handleReportLoan(e) {
+      e.preventDefault();
+      const borrower = document.getElementById('repBorrower').value.trim();
+      const amount = Number(document.getElementById('repAmount').value);
+      const tenure = document.getElementById('repTenure').value.trim() || '3 Months';
+      const rate = document.getElementById('repRate').value.trim() || '0% p.m.';
+      if (!borrower || !amount) {
+        showToast('Enter Borrower Name and Amount.');
+        return;
+      }
+      const newLoan = {
+        id: 'L' + Date.now(),
+        role: 'lender',
+        counterparty: borrower,
+        amount,
+        tenure,
+        rate,
+        status: 'paid_awaiting_confirm',
+        score: 100,
+        audit: [
+          { time: 'Just now', actor: (currentUser?.name || 'You') + ' (Lender)', text: `Reported loan of ${formatINR(amount)} (${tenure}, ${rate}) paid to ${borrower}.` }
+        ]
+      };
+      loans.unshift(newLoan);
+      showToast('Loan reported & sent to Borrower!');
+      switchTab('home');
+    }
+
+    function confirmReceipt(id) {
+      const loan = loans.find(l => l.id === id);
+      if (!loan) return;
+      loan.status = 'active';
+      loan.audit.push({ time: 'Just now', actor: (currentUser?.name || 'You') + ' (Borrower)', text: 'Confirmed receipt. Terms locked.' });
+      showToast('Receipt confirmed!');
+      render();
+    }
+
+    function requestCorrection(id) {
+      const loan = loans.find(l => l.id === id);
+      if (!loan) return;
+      loan.status = 'revision_requested';
+      loan.audit.push({ time: 'Just now', actor: (currentUser?.name || 'You') + ' (Borrower)', text: 'Requested correction in loan terms.' });
+      showToast('Correction requested.');
+      render();
+    }
+
+    function markClosed(id) {
+      const loan = loans.find(l => l.id === id);
+      if (!loan) return;
+      loan.status = 'closed';
+      loan.audit.push({ time: 'Just now', actor: (currentUser?.name || 'You') + ' (Lender)', text: 'Marked loan fully repaid & closed.' });
+      showToast('Loan closed & added to Credit Rating!');
+      render();
+    }
+
+    function renderLoanCard(l) {
+      const meta = STATUS_META[l.status] || STATUS_META.active;
+      return `
+        <div onclick="switchTab('detail', '${l.id}')" class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm cursor-pointer hover:border-sky-300 transition">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-sm text-slate-900">${l.counterparty}</span>
+            <span class="font-extrabold text-sm ${l.role === 'borrower' ? 'text-emerald-600' : 'text-sky-600'}">${formatINR(l.amount)}</span>
+          </div>
+          <div class="flex items-center justify-between mt-2">
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full border ${meta.cls}">${meta.label}</span>
+            <span class="text-[11px] text-slate-500">${l.tenure} • ${l.rate}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    // --- Main Render ---
+    function render() {
+      const el = document.getElementById('content');
+      const q = (document.getElementById('searchInput')?.value || '').trim().toLowerCase();
+
+      // FIRST-TIME WELCOME SCREEN (Before Login)
+      if (activeTab === 'welcome' && !currentUser) {
+        el.innerHTML = `
+          <div class="min-h-[calc(100vh-40px)] flex flex-col justify-between py-6 px-2">
+            <div class="flex flex-col items-center text-center mt-6">
+              <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-emerald-600 to-sky-600 flex items-center justify-center text-white font-black text-3xl shadow-lg mb-4">
+                R
+              </div>
+              <h1 class="text-2xl font-black text-slate-900 tracking-tight">Rubil</h1>
+              <p class="text-xs font-semibold text-emerald-700 mt-1">Transact. Track. Trust.</p>
+              <p class="text-sm font-bold text-slate-800 mt-3 max-w-[280px] leading-relaxed">
+                It's all about loans
+              </p>
+
+              <div class="w-full space-y-2.5 mt-6 text-left">
+                <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm flex items-start gap-3">
+                  <div class="w-10 h-10 shrink-0 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center text-lg font-bold">✓</div>
+                  <div>
+                    <div class="text-xs font-extrabold text-slate-900">Verify Before You Lend</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5 leading-snug">Review a borrower's real repayment history and rating before giving a loan.</div>
+                  </div>
+                </div>
+                <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm flex items-start gap-3">
+                  <div class="w-10 h-10 shrink-0 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-lg font-bold">₹</div>
+                  <div>
+                    <div class="text-xs font-extrabold text-slate-900">Clear Terms, Mutual Accountability</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5 leading-snug">Record principal, tenure, interest, and other terms with timestamped confirmation from both parties.</div>
+                  </div>
+                </div>
+                <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm flex items-start gap-3">
+                  <div class="w-10 h-10 shrink-0 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center text-lg">★</div>
+                  <div>
+                    <div class="text-xs font-extrabold text-slate-900">Repayments That Build Reputation</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5 leading-snug">Timely closures strengthen a borrower's standing, while defaults leave a lasting record.</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3 mt-8">
+              <button onclick="authMode='register'; switchTab('profile');" class="w-full py-3.5 rounded-2xl bg-sky-600 text-white font-bold text-sm shadow-md hover:bg-sky-700 transition">
+                Register
+              </button>
+              <button onclick="authMode='login'; switchTab('profile');" class="w-full py-3.5 rounded-2xl bg-white text-slate-900 border border-slate-300 font-bold text-sm hover:bg-slate-50 transition">
+                Login
+              </button>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      // HOME
+      if (activeTab === 'home') {
+        const borrowed = loans.filter(l => l.role === 'borrower' && (!q || l.counterparty.toLowerCase().includes(q)));
+        const lent = loans.filter(l => l.role === 'lender' && (!q || l.counterparty.toLowerCase().includes(q)));
+        const totalBorrowed = borrowed.reduce((s, l) => s + l.amount, 0);
+        const totalLent = lent.reduce((s, l) => s + l.amount, 0);
+
+        el.innerHTML = `
+          <div class="space-y-4">
+            <!-- Credit Rating Card -->
+            <section class="rounded-2xl p-4 bg-gradient-to-br from-emerald-50 to-sky-50 border border-emerald-200 shadow-sm">
+              <div class="flex justify-between items-center">
+                <span class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700">Your Credit Rating</span>
+                <span class="text-[11px] font-semibold text-emerald-600">● Verified</span>
+              </div>
+              <div class="text-4xl font-black text-emerald-600 mt-1">100%</div>
+              <div class="grid grid-cols-2 gap-3 mt-3 pt-3 border-t border-emerald-200/70">
+                <div>
+                  <div class="text-[11px] text-slate-500">Total Borrowed</div>
+                  <div class="text-base font-extrabold text-slate-900">${formatINR(totalBorrowed)}</div>
+                </div>
+                <div>
+                  <div class="text-[11px] text-slate-500">Total Lent</div>
+                  <div class="text-base font-extrabold text-slate-900">${formatINR(totalLent)}</div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Borrowing Summary -->
+            <section class="space-y-2.5">
+              <div class="flex justify-between items-center px-1">
+                <h2 class="text-sm font-extrabold text-emerald-700">Borrowing Summary</h2>
+                <span class="text-[11px] text-slate-500 font-semibold">${borrowed.length} loans</span>
+              </div>
+              ${borrowed.length ? borrowed.map(renderLoanCard).join('') : '<div class="bg-white rounded-2xl p-4 text-center text-xs text-slate-400 border border-slate-200">No borrowed loans yet.</div>'}
+            </section>
+
+            <!-- Lending Summary -->
+            <section class="space-y-2.5">
+              <div class="flex justify-between items-center px-1">
+                <h2 class="text-sm font-extrabold text-sky-700">Lending Summary</h2>
+                <span class="text-[11px] text-slate-500 font-semibold">${lent.length} loans</span>
+              </div>
+              ${lent.length ? lent.map(renderLoanCard).join('') : '<div class="bg-white rounded-2xl p-4 text-center text-xs text-slate-400 border border-slate-200">No lent loans yet.</div>'}
+            </section>
+          </div>
+        `;
+        return;
+      }
+
+      // REPORT LOAN FORM
+      if (activeTab === 'report') {
+        el.innerHTML = `
+          <form onsubmit="handleReportLoan(event)" class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3">
+            <h2 class="text-lg font-extrabold text-sky-700">Report a Loan (Lender)</h2>
+            <p class="text-xs text-slate-500">Record the loan details you paid to the borrower. They will receive an alert to confirm receipt.</p>
+            <input id="repBorrower" type="text" required placeholder="Borrower Name" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+            <input id="repAmount" type="number" required placeholder="Amount (INR)" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+            <input id="repTenure" type="text" placeholder="Tenure (e.g., 6 Months)" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+            <input id="repRate" type="text" placeholder="Interest Rate (e.g., 2% p.m.)" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+            <button type="submit" class="w-full py-3 rounded-xl bg-sky-600 text-white font-bold text-sm hover:bg-sky-700 transition">
+              Report Loan &amp; Notify Borrower
+            </button>
+          </form>
+        `;
+        return;
+      }
+
+      // LOAN DETAIL & AUDIT TRAIL
+      if (activeTab === 'detail') {
+        const loan = loans.find(l => l.id === selectedLoanId);
+        if (!loan) { switchTab('home'); return; }
+        const meta = STATUS_META[loan.status] || STATUS_META.active;
+        el.innerHTML = `
+          <div class="space-y-4">
+            <button onclick="switchTab('home')" class="text-xs font-bold text-sky-600">← Back to Dashboard</button>
+            <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-2">
+              <div class="flex justify-between items-center">
+                <span class="font-extrabold text-base text-slate-900">${loan.counterparty}</span>
+                <span class="font-black text-lg text-emerald-600">${formatINR(loan.amount)}</span>
+              </div>
+              <span class="inline-block text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${meta.cls}">${meta.label}</span>
+              <div class="text-xs text-slate-500 pt-1">Tenure: <strong>${loan.tenure}</strong> • Interest: <strong>${loan.rate}</strong></div>
+            </div>
+
+            ${loan.status === 'paid_awaiting_confirm' && loan.role === 'borrower' ? `
+              <div class="grid grid-cols-2 gap-2.5">
+                <button onclick="confirmReceipt('${loan.id}')" class="py-3 rounded-xl bg-emerald-600 text-white font-bold text-xs shadow-sm">Confirm Receipt</button>
+                <button onclick="requestCorrection('${loan.id}')" class="py-3 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 font-bold text-xs">Request Correction</button>
+              </div>
+            ` : ''}
+
+            ${loan.status === 'active' && loan.role === 'lender' ? `
+              <button onclick="markClosed('${loan.id}')" class="w-full py-3 rounded-xl bg-slate-900 text-white font-bold text-xs shadow-sm">Mark Repaid &amp; Close Loan</button>
+            ` : ''}
+
+            <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
+              <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-500 mb-3">Audit Trail</h3>
+              <div class="space-y-3 border-l-2 border-slate-200 pl-3">
+                ${loan.audit.map(a => `
+                  <div>
+                    <div class="text-[11px] font-bold text-slate-900">${a.actor}</div>
+                    <div class="text-xs text-slate-600">${a.text}</div>
+                    <div class="text-[10px] text-slate-400 mt-0.5">${a.time}</div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      // ALERTS
+      if (activeTab === 'alerts') {
+        const pending = loans.filter(l => l.status === 'paid_awaiting_confirm' || l.status === 'revision_requested');
+        el.innerHTML = `
+          <div class="space-y-3">
+            <h2 class="text-base font-extrabold text-slate-900">Alerts</h2>
+            ${pending.length ? pending.map(renderLoanCard).join('') : '<div class="bg-white rounded-2xl p-6 text-center text-xs text-slate-400 border border-slate-200">No pending alerts right now.</div>'}
+          </div>
+        `;
+        return;
+      }
+
+      // PROFILE (Login / Register OR Logged-In View)
+      if (activeTab === 'profile') {
+        if (!currentUser) {
+          el.innerHTML = `
+            <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-4 mt-2">
+              <div class="flex items-center justify-between">
+                <button type="button" onclick="switchTab('welcome')" class="text-xs font-bold text-sky-600">← Back</button>
+                <div class="flex items-center gap-2">
+                  <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-emerald-600 to-sky-600 flex items-center justify-center text-white font-black text-sm shadow-sm">
+                    R
+                  </div>
+                  <div class="text-left leading-none">
+                    <div class="text-sm font-extrabold text-slate-900">Rubil</div>
+                    <div class="text-[9px] text-slate-500 font-medium">Transact. Track. Trust.</div>
+                  </div>
+                </div>
+              </div>
+              <h2 class="text-lg font-extrabold text-slate-900 pt-1">${authMode === 'login' ? 'Login' : 'Register'}</h2>
+              ${authMode === 'login' ? `
+                <form onsubmit="handleLogin(event)" class="space-y-3">
+                  <input id="loginPhone" type="tel" required placeholder="Mobile Number" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+                  <input type="password" required placeholder="Password / PIN" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+                  <button type="submit" class="w-full py-3 rounded-xl bg-sky-600 text-white font-bold text-sm hover:bg-sky-700 transition">Login</button>
+                </form>
+              ` : `
+                <form onsubmit="handleRegister(event)" class="space-y-3">
+                  <input id="regName" type="text" required placeholder="Full Name" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+                  <input id="regPhone" type="tel" required placeholder="Mobile Number" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+                  <input id="regEmail" type="email" placeholder="Email (Optional)" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+                  <input id="regCity" type="text" required placeholder="City" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+                  <input type="password" required placeholder="Create Password / 4-digit PIN" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+                  <button type="submit" class="w-full py-3 rounded-xl bg-emerald-600 text-white font-bold text-sm hover:bg-emerald-700 transition">Register</button>
+                </form>
+              `}
+            </div>
+
+            <!-- Compact Trust & How-It-Works Section Below Form -->
+            <div class="mt-4 space-y-2.5">
+              <div class="bg-white/80 rounded-2xl p-3.5 border border-slate-200">
+                <div class="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mb-2">How Rubil Works</div>
+                <div class="grid grid-cols-3 gap-2 text-center">
+                  <div class="bg-slate-50 rounded-xl p-2 border border-slate-100">
+                    <div class="text-sm font-black text-sky-600">1</div>
+                    <div class="text-[10px] font-bold text-slate-800 mt-0.5">Record</div>
+                    <div class="text-[9px] text-slate-500 leading-tight mt-0.5">Lender reports terms</div>
+                  </div>
+                  <div class="bg-slate-50 rounded-xl p-2 border border-slate-100">
+                    <div class="text-sm font-black text-emerald-600">2</div>
+                    <div class="text-[10px] font-bold text-slate-800 mt-0.5">Confirm</div>
+                    <div class="text-[9px] text-slate-500 leading-tight mt-0.5">Borrower accepts terms</div>
+                  </div>
+                  <div class="bg-slate-50 rounded-xl p-2 border border-slate-100">
+                    <div class="text-sm font-black text-amber-600">3</div>
+                    <div class="text-[10px] font-bold text-slate-800 mt-0.5">Rate</div>
+                    <div class="text-[9px] text-slate-500 leading-tight mt-0.5">Repayments build score</div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="flex items-center justify-center gap-2 text-[10px] text-slate-500 px-2 pt-1">
+                <span>🔒 Encrypted Audit Trail</span>
+              </div>
+            </div>
+          `;
+        } else {
+          el.innerHTML = `
+            <div class="space-y-3">
+              <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
+                <div class="flex items-center justify-between">
+                  <div class="text-base font-extrabold text-slate-900">${currentUser.name}</div>
+                  ${currentUser.kycVerified
+                    ? '<span class="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">✓ Verified</span>'
+                    : '<span class="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">Unverified</span>'
+                  }
+                </div>
+                <div class="text-xs text-slate-500 mt-0.5">${currentUser.phone}${currentUser.city ? ' • ' + currentUser.city : ''}</div>
+                ${currentUser.email ? `<div class="text-xs text-slate-400 mt-0.5">${currentUser.email}</div>` : ''}
+              </div>
+
+              <!-- Identity Verification (PAN + DOB) -->
+              <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3">
+                <h3 class="text-sm font-extrabold text-slate-900">Identity Verification</h3>
+                ${currentUser.kycVerified ? `
+                  <div class="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-3">
+                    Verified with Income Tax database.<br/>
+                    <strong>PAN:</strong> ${currentUser.pan} • <strong>DOB:</strong> ${currentUser.dob}
+                  </div>
+                ` : `
+                  <p class="text-[11px] text-slate-500 leading-relaxed">Verify your PAN and Date of Birth with the Income Tax database to unlock borrowing.</p>
+                  <form onsubmit="handleVerifyKYC(event)" class="space-y-2.5">
+                    <input id="kycPan" type="text" maxlength="10" required placeholder="PAN Number (e.g., ABCDE1234F)" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm uppercase outline-none focus:ring-2 focus:ring-emerald-500" />
+                    <input id="kycDob" type="date" required class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-emerald-500" />
+                    <button type="submit" class="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition">Verify Identity</button>
+                  </form>
+                `}
+              </div>
+
+              <button type="button" onclick="showToast('Phone notifications enabled!')" class="w-full py-3 rounded-xl bg-sky-600 text-white font-bold text-sm shadow-sm">Enable Phone Notifications</button>
+              <button type="button" onclick="handleLogout()" class="w-full py-3 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 font-bold text-sm">Log Out</button>
+            </div>
+          `;
+        }
+      }
+    }
+
+    // Boot
+    updateNavStyles();
+    render();
+  </script>
+</body>
 </html>
