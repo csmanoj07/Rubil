@@ -319,13 +319,17 @@
       const tenureMonths = Number(document.getElementById('repTenureMonths')?.value) || 1;
       const repayType = document.getElementById('repType')?.value || 'One Installment';
       const interestPayable = document.getElementById('repInterestYes')?.checked ?? false;
+      const interestAdvance = interestPayable && (document.getElementById('repInterestAdvance')?.checked ?? false);
       const ratePm = interestPayable ? (Number(document.getElementById('repRate')?.value) || 0) : 0;
       const feePayable = document.getElementById('repFeeYes')?.checked ?? false;
       const feeRate = feePayable ? (Number(document.getElementById('repFeeRate')?.value) || 0) : 0;
 
       const feeAmount = Math.round(amount * (feeRate / 100));
+      const monthlyInt = Math.round(amount * (ratePm / 100));
       const totalInterest = Math.round(amount * (ratePm / 100) * tenureMonths);
+      const advanceInterest = interestAdvance ? monthlyInt : 0;
       const totalPayable = amount + totalInterest + feeAmount;
+      const remainingInterest = Math.max(0, totalInterest - advanceInterest);
 
       const sumPrincipal = document.getElementById('sumPrincipal');
       const sumInterest = document.getElementById('sumInterest');
@@ -343,12 +347,19 @@
           sumBreakdown.innerHTML = '';
         } else {
           const notes = [];
-          const netDisbursed = Math.max(0, amount - feeAmount);
-          const repaymentTotal = amount + totalInterest;
+          const totalAdvanceDeduction = feeAmount + advanceInterest;
+          const netDisbursed = Math.max(0, amount - totalAdvanceDeduction);
+          const repaymentTotal = amount + remainingInterest;
 
-          // 1. Processing Fee (Always payable in advance if > 0)
+          // 1. Advance Deductions (Processing Fee & First Interest)
           if (feeAmount > 0) {
-            notes.push(`• Processing Fee of <strong>${formatINR(feeAmount)}</strong> payable in advance (Net disbursed: <strong>${formatINR(netDisbursed)}</strong>).`);
+            notes.push(`• Processing Fee of <strong>${formatINR(feeAmount)}</strong> payable in advance.`);
+          }
+          if (advanceInterest > 0) {
+            notes.push(`• First month's interest of <strong>${formatINR(advanceInterest)}</strong> deducted in advance.`);
+          }
+          if (totalAdvanceDeduction > 0) {
+            notes.push(`• Net disbursed amount: <strong>${formatINR(netDisbursed)}</strong>.`);
           }
 
           // 2. Repayment-specific breakdown
@@ -361,18 +372,17 @@
             notes.push(`• Daily EDI payments of <strong>${formatINR(edi)}</strong> × ${days} day(s).`);
           } else {
             const intMethod = document.getElementById('repInterestMethod')?.value || 'With Principal';
-            if (interestPayable && totalInterest > 0) {
+            if (interestPayable && remainingInterest > 0) {
               if (intMethod === 'Monthly') {
-                const monthlyInt = Math.round(amount * (ratePm / 100));
                 notes.push(`• Interest of <strong>${formatINR(monthlyInt)}</strong> payable monthly.`);
               } else {
-                notes.push(`• Interest of <strong>${formatINR(totalInterest)}</strong> payable with principal.`);
+                notes.push(`• Interest of <strong>${formatINR(remainingInterest)}</strong> payable with principal.`);
               }
             }
           }
 
           // 3. Total Amount Payable in the end
-          notes.push(`• Total repayment payable: <strong>${formatINR(repaymentTotal)}</strong>${feeAmount > 0 ? ` (plus ${formatINR(feeAmount)} advance fee = <strong>${formatINR(totalPayable)}</strong> overall)` : ''}.`);
+          notes.push(`• Total amount payable: <strong>${formatINR(repaymentTotal)}</strong>${totalAdvanceDeduction > 0 ? ` (plus ${formatINR(totalAdvanceDeduction)} advance deductions = <strong>${formatINR(totalPayable)}</strong> overall)` : ''}.`);
 
           sumBreakdown.innerHTML = notes.join('<br/>');
         }
@@ -387,6 +397,7 @@
       const tenureMonths = Number(document.getElementById('repTenureMonths')?.value) || 1;
       const repayType = document.getElementById('repType')?.value || 'One Installment';
       const interestPayable = document.getElementById('repInterestYes')?.checked ?? false;
+      const interestAdvance = interestPayable && (document.getElementById('repInterestAdvance')?.checked ?? false);
       const ratePm = interestPayable ? (Number(document.getElementById('repRate')?.value) || 0) : 0;
       const intMethod = (interestPayable && repayType === 'One Installment') ? (document.getElementById('repInterestMethod')?.value || 'With Principal') : '';
       const feePayable = document.getElementById('repFeeYes')?.checked ?? false;
@@ -655,6 +666,13 @@
                 <div>
                   <label class="block text-[11px] font-semibold text-slate-600 mb-1">Rate of Interest (% per month)</label>
                   <input id="repRate" type="number" step="0.1" min="0" value="2" oninput="recalcLoanSummary()" placeholder="e.g., 2" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+                </div>
+                <div class="flex items-center justify-between bg-white px-3 py-2 rounded-xl border border-slate-200">
+                  <span class="text-[11px] font-semibold text-slate-700">Is interest payable in advance?</span>
+                  <label class="inline-flex items-center gap-1.5 text-xs font-bold text-sky-700 cursor-pointer">
+                    <input id="repInterestAdvance" type="checkbox" onchange="recalcLoanSummary()" class="w-4 h-4 accent-sky-600" />
+                    Yes
+                  </label>
                 </div>
                 <div id="oneInstInterestMethod" class="hidden">
                   <label class="block text-[11px] font-semibold text-slate-600 mb-1">Payment Method of Interest</label>
