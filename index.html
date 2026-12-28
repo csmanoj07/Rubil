@@ -364,13 +364,10 @@
             if (interestPayable && totalInterest > 0) {
               if (intMethod === 'Monthly') {
                 const monthlyInt = Math.round(amount * (ratePm / 100));
-                notes.push(`• Interest of <strong>${formatINR(monthlyInt)}</strong> payable monthly for ${tenureMonths} month(s) (Total Interest: <strong>${formatINR(totalInterest)}</strong>).`);
-                notes.push(`• Principal of <strong>${formatINR(amount)}</strong> payable in one installment at the end.`);
+                notes.push(`• Interest of <strong>${formatINR(monthlyInt)}</strong> payable monthly.`);
               } else {
-                notes.push(`• Interest of <strong>${formatINR(totalInterest)}</strong> payable with principal in one installment.`);
+                notes.push(`• Interest of <strong>${formatINR(totalInterest)}</strong> payable with principal.`);
               }
-            } else {
-              notes.push(`• Principal of <strong>${formatINR(amount)}</strong> payable in one installment (No interest).`);
             }
           }
 
