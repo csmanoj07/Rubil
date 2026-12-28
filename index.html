@@ -340,19 +340,44 @@
 
       if (sumBreakdown) {
         if (amount <= 0) {
-          sumBreakdown.textContent = '';
-        } else if (repayType === 'EMI') {
-          const emi = Math.round((amount + totalInterest) / Math.max(1, tenureMonths));
-          sumBreakdown.textContent = `Est. ${formatINR(emi)} / month × ${tenureMonths} months`;
-        } else if (repayType === 'EDI') {
-          const days = Math.max(1, tenureMonths * 30);
-          const edi = Math.round((amount + totalInterest) / days);
-          sumBreakdown.textContent = `Est. ${formatINR(edi)} / day × ${days} days`;
+          sumBreakdown.innerHTML = '';
         } else {
-          const intMethod = document.getElementById('repInterestMethod')?.value || 'With Principal';
-          sumBreakdown.textContent = interestPayable && intMethod === 'Monthly'
-            ? `Est. ${formatINR(Math.round(amount * (ratePm / 100)))} / month interest + ${formatINR(amount)} principal at end`
-            : `Single repayment of ${formatINR(amount + totalInterest)} after ${tenureMonths} month(s)`;
+          const notes = [];
+          const netDisbursed = Math.max(0, amount - feeAmount);
+          const repaymentTotal = amount + totalInterest;
+
+          // 1. Processing Fee (Always payable in advance if > 0)
+          if (feeAmount > 0) {
+            notes.push(`• Processing Fee of <strong>${formatINR(feeAmount)}</strong> payable in advance (Net disbursed: <strong>${formatINR(netDisbursed)}</strong>).`);
+          }
+
+          // 2. Repayment-specific breakdown
+          if (repayType === 'EMI') {
+            const emi = Math.round(repaymentTotal / Math.max(1, tenureMonths));
+            notes.push(`• Monthly EMI payments of <strong>${formatINR(emi)}</strong> × ${tenureMonths} month(s).`);
+          } else if (repayType === 'EDI') {
+            const days = Math.max(1, tenureMonths * 30);
+            const edi = Math.round(repaymentTotal / days);
+            notes.push(`• Daily EDI payments of <strong>${formatINR(edi)}</strong> × ${days} day(s).`);
+          } else {
+            const intMethod = document.getElementById('repInterestMethod')?.value || 'With Principal';
+            if (interestPayable && totalInterest > 0) {
+              if (intMethod === 'Monthly') {
+                const monthlyInt = Math.round(amount * (ratePm / 100));
+                notes.push(`• Interest of <strong>${formatINR(monthlyInt)}</strong> payable monthly for ${tenureMonths} month(s) (Total Interest: <strong>${formatINR(totalInterest)}</strong>).`);
+                notes.push(`• Principal of <strong>${formatINR(amount)}</strong> payable in one installment at the end.`);
+              } else {
+                notes.push(`• Interest of <strong>${formatINR(totalInterest)}</strong> payable with principal in one installment.`);
+              }
+            } else {
+              notes.push(`• Principal of <strong>${formatINR(amount)}</strong> payable in one installment (No interest).`);
+            }
+          }
+
+          // 3. Total Amount Payable in the end
+          notes.push(`• Total repayment payable: <strong>${formatINR(repaymentTotal)}</strong>${feeAmount > 0 ? ` (plus ${formatINR(feeAmount)} advance fee = <strong>${formatINR(totalPayable)}</strong> overall)` : ''}.`);
+
+          sumBreakdown.innerHTML = notes.join('<br/>');
         }
       }
     }
