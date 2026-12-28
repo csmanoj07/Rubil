@@ -263,32 +263,144 @@
     }
 
     // --- Loan Actions ---
+    let lookupTimeout = null;
+
+    async function lookupBorrowerByPhone() {
+      const phoneInput = document.getElementById('repBorrowerPhone');
+      const nameInput = document.getElementById('repBorrower');
+      const statusEl = document.getElementById('borrowerLookupStatus');
+      if (!phoneInput || !nameInput || !statusEl) return;
+
+      const phone = phoneInput.value.replace(/\D/g, '').trim();
+      if (phone.length < 10) {
+        statusEl.textContent = '';
+        return;
+      }
+
+      statusEl.textContent = 'Searching registered users...';
+      statusEl.className = 'text-[11px] text-slate-500';
+
+      if (db && fbUser && fbHelpers.getDoc) {
+        try {
+          const snap = await fbHelpers.getDoc(fbHelpers.doc(db, 'artifacts', appId, 'public', 'data', 'users', phone));
+          if (snap.exists()) {
+            const data = snap.data();
+            nameInput.value = data.name || '';
+            statusEl.textContent = `✓ Found: ${data.name}${data.city ? ' (' + data.city + ')' : ''}`;
+            statusEl.className = 'text-[11px] font-semibold text-emerald-600';
+            return;
+          }
+        } catch (err) {
+          console.error('Borrower lookup error:', err);
+        }
+      }
+      statusEl.textContent = 'No registered user found. You can enter the name manually.';
+      statusEl.className = 'text-[11px] text-amber-700';
+    }
+
+    function updateLoanFormUI() {
+      const repayType = document.getElementById('repType')?.value || 'One Installment';
+      const interestPayable = document.getElementById('repInterestYes')?.checked ?? false;
+      const feePayable = document.getElementById('repFeeYes')?.checked ?? false;
+
+      const interestFields = document.getElementById('interestFields');
+      const oneInstMethod = document.getElementById('oneInstInterestMethod');
+      const feeFields = document.getElementById('feeFields');
+
+      if (interestFields) interestFields.classList.toggle('hidden', !interestPayable);
+      if (oneInstMethod) oneInstMethod.classList.toggle('hidden', !(interestPayable && repayType === 'One Installment'));
+      if (feeFields) feeFields.classList.toggle('hidden', !feePayable);
+
+      recalcLoanSummary();
+    }
+
+    function recalcLoanSummary() {
+      const amount = Number(document.getElementById('repAmount')?.value) || 0;
+      const tenureMonths = Number(document.getElementById('repTenureMonths')?.value) || 1;
+      const repayType = document.getElementById('repType')?.value || 'One Installment';
+      const interestPayable = document.getElementById('repInterestYes')?.checked ?? false;
+      const ratePm = interestPayable ? (Number(document.getElementById('repRate')?.value) || 0) : 0;
+      const feePayable = document.getElementById('repFeeYes')?.checked ?? false;
+      const feeRate = feePayable ? (Number(document.getElementById('repFeeRate')?.value) || 0) : 0;
+
+      const feeAmount = Math.round(amount * (feeRate / 100));
+      const totalInterest = Math.round(amount * (ratePm / 100) * tenureMonths);
+      const totalPayable = amount + totalInterest + feeAmount;
+
+      const sumPrincipal = document.getElementById('sumPrincipal');
+      const sumInterest = document.getElementById('sumInterest');
+      const sumFee = document.getElementById('sumFee');
+      const sumTotal = document.getElementById('sumTotal');
+      const sumBreakdown = document.getElementById('sumBreakdown');
+
+      if (sumPrincipal) sumPrincipal.textContent = formatINR(amount);
+      if (sumInterest) sumInterest.textContent = formatINR(totalInterest);
+      if (sumFee) sumFee.textContent = formatINR(feeAmount);
+      if (sumTotal) sumTotal.textContent = formatINR(totalPayable);
+
+      if (sumBreakdown) {
+        if (amount <= 0) {
+          sumBreakdown.textContent = '';
+        } else if (repayType === 'EMI') {
+          const emi = Math.round((amount + totalInterest) / Math.max(1, tenureMonths));
+          sumBreakdown.textContent = `Est. ${formatINR(emi)} / month × ${tenureMonths} months`;
+        } else if (repayType === 'EDI') {
+          const days = Math.max(1, tenureMonths * 30);
+          const edi = Math.round((amount + totalInterest) / days);
+          sumBreakdown.textContent = `Est. ${formatINR(edi)} / day × ${days} days`;
+        } else {
+          const intMethod = document.getElementById('repInterestMethod')?.value || 'With Principal';
+          sumBreakdown.textContent = interestPayable && intMethod === 'Monthly'
+            ? `Est. ${formatINR(Math.round(amount * (ratePm / 100)))} / month interest + ${formatINR(amount)} principal at end`
+            : `Single repayment of ${formatINR(amount + totalInterest)} after ${tenureMonths} month(s)`;
+        }
+      }
+    }
+
     function handleReportLoan(e) {
       e.preventDefault();
+      const borrowerPhone = document.getElementById('repBorrowerPhone')?.value.trim() || '';
       const borrower = document.getElementById('repBorrower').value.trim();
       const amount = Number(document.getElementById('repAmount').value);
-      const tenure = document.getElementById('repTenure').value.trim() || '3 Months';
-      const rate = document.getElementById('repRate').value.trim() || '0% p.m.';
+      const tenureMonths = Number(document.getElementById('repTenureMonths')?.value) || 1;
+      const repayType = document.getElementById('repType')?.value || 'One Installment';
+      const interestPayable = document.getElementById('repInterestYes')?.checked ?? false;
+      const ratePm = interestPayable ? (Number(document.getElementById('repRate')?.value) || 0) : 0;
+      const intMethod = (interestPayable && repayType === 'One Installment') ? (document.getElementById('repInterestMethod')?.value || 'With Principal') : '';
+      const feePayable = document.getElementById('repFeeYes')?.checked ?? false;
+      const feeRate = feePayable ? (Number(document.getElementById('repFeeRate')?.value) || 0) : 0;
+
       if (!borrower || !amount) {
         showToast('Enter Borrower Name and Amount.');
         return;
       }
+
+      const tenureLabel = `${tenureMonths} Month${tenureMonths > 1 ? 's' : ''}`;
+      const rateLabel = interestPayable ? `${ratePm}% p.m.${intMethod ? ' (' + intMethod + ')' : ''}` : '0% p.m.';
+      const feeAmount = Math.round(amount * (feeRate / 100));
+      const totalInterest = Math.round(amount * (ratePm / 100) * tenureMonths);
+      const totalPayable = amount + totalInterest + feeAmount;
+
       const newLoan = {
         id: 'L' + Date.now(),
         role: 'lender',
         counterparty: borrower,
+        counterpartyPhone: borrowerPhone,
         amount,
-        tenure,
-        rate,
+        tenure: tenureLabel,
+        repayType,
+        rate: rateLabel,
+        processingFee: feeAmount,
+        totalPayable,
         status: 'paid_awaiting_confirm',
         score: 100,
         audit: [
-          { time: 'Just now', actor: (currentUser?.name || 'You') + ' (Lender)', text: `Reported loan of ${formatINR(amount)} (${tenure}, ${rate}) paid to ${borrower}.` }
+          { time: 'Just now', actor: (currentUser?.name || 'You') + ' (Lender)', text: `Sent loan of ${formatINR(amount)} (${repayType}, ${tenureLabel}, ${rateLabel}${feeAmount > 0 ? ', Fee: ' + formatINR(feeAmount) : ''}) to ${borrower} for acceptance.` }
         ]
       };
       loans.unshift(newLoan);
-      showToast('Loan reported & sent to Borrower!');
-      sendPhoneNotification('New Loan Reported', `${formatINR(amount)} reported for ${borrower}.`);
+      showToast('Sent to Borrower for acceptance!');
+      sendPhoneNotification('New Loan Sent', `${formatINR(amount)} (${repayType}) sent to ${borrower} for acceptance.`);
       switchTab('home');
     }
 
@@ -471,15 +583,106 @@
       // REPORT LOAN FORM
       if (activeTab === 'report') {
         el.innerHTML = `
-          <form onsubmit="handleReportLoan(event)" class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3">
-            <h2 class="text-lg font-extrabold text-sky-700">Report a Loan (Lender)</h2>
-            <p class="text-xs text-slate-500">Record the loan details you paid to the borrower. They will receive an alert to confirm receipt.</p>
-            <input id="repBorrower" type="text" required placeholder="Borrower Name" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
-            <input id="repAmount" type="number" required placeholder="Amount (INR)" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
-            <input id="repTenure" type="text" placeholder="Tenure (e.g., 6 Months)" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
-            <input id="repRate" type="text" placeholder="Interest Rate (e.g., 2% p.m.)" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
-            <button type="submit" class="w-full py-3 rounded-xl bg-sky-600 text-white font-bold text-sm hover:bg-sky-700 transition">
-              Report Loan &amp; Notify Borrower
+          <form onsubmit="handleReportLoan(event)" class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3.5">
+            <div>
+              <h2 class="text-lg font-extrabold text-sky-700">Report a Loan</h2>
+              <p class="text-xs text-slate-500 mt-0.5">Search the borrower by mobile number, set terms, and send for acceptance.</p>
+            </div>
+
+            <!-- Borrower Search by Mobile Number -->
+            <div class="space-y-2">
+              <div class="relative">
+                <input id="repBorrowerPhone" type="tel" maxlength="10" oninput="clearTimeout(lookupTimeout); lookupTimeout = setTimeout(lookupBorrowerByPhone, 300);" placeholder="Search Borrower by Mobile Number" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+              </div>
+              <div id="borrowerLookupStatus" class="text-[11px] min-h-[16px]"></div>
+              <input id="repBorrower" type="text" required placeholder="Borrower Name" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+            </div>
+
+            <!-- Principal & Tenure -->
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <label class="block text-[11px] font-bold text-slate-600 mb-1">Amount (INR)</label>
+                <input id="repAmount" type="number" required min="1" oninput="recalcLoanSummary()" placeholder="e.g., 10000" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-600 mb-1">Tenure (Months)</label>
+                <input id="repTenureMonths" type="number" required min="1" value="3" oninput="recalcLoanSummary()" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+              </div>
+            </div>
+
+            <!-- Repayment Option -->
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">Repayment Option</label>
+              <select id="repType" onchange="updateLoanFormUI()" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:ring-2 focus:ring-sky-500">
+                <option value="One Installment">One Installment</option>
+                <option value="EMI">EMI (Monthly)</option>
+                <option value="EDI">EDI (Daily)</option>
+              </select>
+            </div>
+
+            <!-- Interest Payable -->
+            <div class="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-2.5">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold text-slate-800">Is interest payable?</span>
+                <label class="inline-flex items-center gap-1.5 text-xs font-bold text-sky-700 cursor-pointer">
+                  <input id="repInterestYes" type="checkbox" onchange="updateLoanFormUI()" class="w-4 h-4 accent-sky-600" />
+                  Yes
+                </label>
+              </div>
+              <div id="interestFields" class="hidden space-y-2.5 pt-1">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Rate of Interest (% per month)</label>
+                  <input id="repRate" type="number" step="0.1" min="0" value="2" oninput="recalcLoanSummary()" placeholder="e.g., 2" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+                </div>
+                <div id="oneInstInterestMethod" class="hidden">
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Payment Method of Interest</label>
+                  <select id="repInterestMethod" onchange="recalcLoanSummary()" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:ring-2 focus:ring-sky-500">
+                    <option value="With Principal">With Principal</option>
+                    <option value="Monthly">Monthly</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <!-- Processing Fee -->
+            <div class="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-2.5">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold text-slate-800">Is processing fee payable?</span>
+                <label class="inline-flex items-center gap-1.5 text-xs font-bold text-sky-700 cursor-pointer">
+                  <input id="repFeeYes" type="checkbox" onchange="updateLoanFormUI()" class="w-4 h-4 accent-sky-600" />
+                  Yes
+                </label>
+              </div>
+              <div id="feeFields" class="hidden pt-1">
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Processing Fee Rate (%)</label>
+                <input id="repFeeRate" type="number" step="0.1" min="0" value="1" oninput="recalcLoanSummary()" placeholder="e.g., 1" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+              </div>
+            </div>
+
+            <!-- Live Calculation Card -->
+            <div class="rounded-2xl p-3.5 bg-gradient-to-br from-emerald-50 to-sky-50 border border-emerald-200 space-y-1.5">
+              <div class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700">Live Calculation</div>
+              <div class="flex justify-between text-xs text-slate-600">
+                <span>Principal</span>
+                <span id="sumPrincipal" class="font-bold text-slate-900">₹0</span>
+              </div>
+              <div class="flex justify-between text-xs text-slate-600">
+                <span>Total Interest</span>
+                <span id="sumInterest" class="font-bold text-slate-900">₹0</span>
+              </div>
+              <div class="flex justify-between text-xs text-slate-600">
+                <span>Processing Fee</span>
+                <span id="sumFee" class="font-bold text-slate-900">₹0</span>
+              </div>
+              <div class="flex justify-between items-center pt-2 border-t border-emerald-200/80">
+                <span class="text-xs font-extrabold text-slate-800">Amount Payable</span>
+                <span id="sumTotal" class="text-lg font-black text-emerald-700">₹0</span>
+              </div>
+              <div id="sumBreakdown" class="text-[11px] font-semibold text-sky-700 pt-0.5"></div>
+            </div>
+
+            <button type="submit" class="w-full py-3 rounded-xl bg-sky-600 text-white font-bold text-sm hover:bg-sky-700 transition shadow-sm">
+              Send to Borrower (for Acceptance)
             </button>
           </form>
         `;
