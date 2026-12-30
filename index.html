@@ -303,19 +303,108 @@
           const contacts = await navigator.contacts.select(['name', 'tel'], { multiple: false });
           if (contacts && contacts.length > 0) {
             const c = contacts[0];
-            const tel = (c.tel && c.tel[0] ? c.tel[0] : '').replace(/\D/g, '').slice(-10);
-            const name = (c.name && c.name[0]) ? c.name[0] : '';
+            const rawTel = Array.isArray(c.tel) ? (c.tel[0] || '') : (c.tel || '');
+            const tel = String(rawTel).replace(/\D/g, '').slice(-10);
+            const name = Array.isArray(c.name) ? (c.name[0] || '') : (c.name || '');
             const phoneInput = document.getElementById('repBorrowerPhone');
             const nameInput = document.getElementById('repBorrower');
             if (phoneInput && tel) phoneInput.value = tel;
             if (nameInput && name) nameInput.value = name;
-            if (tel) lookupBorrowerByPhone();
+            if (tel) {
+              showToast('Contact selected!');
+              lookupBorrowerByPhone();
+            } else {
+              showToast('No phone number found for that contact.');
+            }
           }
         } catch (err) {
           console.error('Contact picker error:', err);
+          showToast('Could not read contact.');
         }
       } else {
         showToast('Contact picker is supported on Android Chrome. Please type the number.');
+      }
+    }
+
+    async function lookupBorrowerByPhone() {
+      const phoneInput = document.getElementById('repBorrowerPhone');
+      const nameInput = document.getElementById('repBorrower');
+      const statusEl = document.getElementById('borrowerLookupStatus');
+      if (!phoneInput || !statusEl) return;
+
+      const phone = phoneInput.value.replace(/\D/g, '').slice(-10);
+      if (phone.length < 10) {
+        statusEl.textContent = '';
+        return;
+      }
+
+      statusEl.className = 'text-[11px] min-h-[16px] text-slate-500';
+      statusEl.textContent = 'Searching Rubil user...';
+
+      if (db && fbUser && fbHelpers.getDoc) {
+        try {
+          const snap = await fbHelpers.getDoc(fbHelpers.doc(db, 'artifacts', appId, 'public', 'data', 'users', phone));
+          if (snap.exists()) {
+            const u = snap.data();
+            if (nameInput && u.name) nameInput.value = u.name;
+            statusEl.className = 'text-[11px] min-h-[16px] text-emerald-600 font-semibold';
+            statusEl.textContent = `✓ Found registered user: ${u.name || phone}`;
+            return;
+          }
+        } catch (err) {
+          console.error('Borrower lookup error:', err);
+        }
+      }
+      statusEl.className = 'text-[11px] min-h-[16px] text-amber-700';
+      statusEl.textContent = 'Not registered yet — you can still enter their name.';
+    }
+
+    function recalcLoanSummary() {
+      const amount = Number(document.getElementById('repAmount')?.value) || 0;
+      const tenureMonths = Number(document.getElementById('repTenureMonths')?.value) || 1;
+      const repayType = document.getElementById('repType')?.value || 'One Installment';
+      const interestYes = document.getElementById('repInterestYes')?.checked ?? false;
+      const interestFields = document.getElementById('repInterestFields');
+      const interestAdvance = interestYes && (document.getElementById('repInterestAdvance')?.checked ?? false);
+      const ratePm = interestYes ? (Number(document.getElementById('repRate')?.value) || 0) : 0;
+      const intMethodWrap = document.getElementById('repInterestMethodWrap');
+      const intMethod = (interestYes && repayType === 'One Installment') ? (document.getElementById('repInterestMethod')?.value || 'With Principal') : '';
+      const feeYes = document.getElementById('repFeeYes')?.checked ?? false;
+      const feeFields = document.getElementById('repFeeFields');
+      const feeRate = feeYes ? (Number(document.getElementById('repFeeRate')?.value) || 0) : 0;
+
+      if (interestFields) interestFields.classList.toggle('hidden', !interestYes);
+      if (intMethodWrap) intMethodWrap.classList.toggle('hidden', !(interestYes && repayType === 'One Installment'));
+      if (feeFields) feeFields.classList.toggle('hidden', !feeYes);
+
+      const monthlyInt = Math.round(amount * (ratePm / 100));
+      const totalInterest = Math.round(amount * (ratePm / 100) * tenureMonths);
+      const feeAmount = Math.round(amount * (feeRate / 100));
+      const advanceInterest = interestAdvance ? monthlyInt : 0;
+      const netDisbursed = Math.max(0, amount - feeAmount - advanceInterest);
+      const totalPayable = amount + totalInterest + feeAmount;
+
+      const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+      setTxt('calcPrincipal', formatINR(amount));
+      setTxt('calcInterest', formatINR(totalInterest));
+      setTxt('calcFee', formatINR(feeAmount));
+      setTxt('calcTotal', formatINR(totalPayable));
+
+      const notesEl = document.getElementById('calcNotes');
+      if (notesEl) {
+        const notes = [];
+        if (feeAmount > 0) notes.push(`• Processing fee of ${formatINR(feeAmount)} payable in advance.`);
+        if (advanceInterest > 0) notes.push(`• First month's interest of ${formatINR(advanceInterest)} deducted in advance.`);
+        if (feeAmount > 0 || advanceInterest > 0) notes.push(`• Net disbursed amount: ${formatINR(netDisbursed)}.`);
+        if (interestYes && repayType === 'One Installment') {
+          notes.push(`• Interest of ${formatINR(totalInterest)} payable ${intMethod === 'Monthly' ? 'monthly' : 'with principal'}.`);
+        } else if (repayType === 'EMI' && tenureMonths > 0) {
+          notes.push(`• Monthly payments (EMI) of ${formatINR(Math.round((amount + totalInterest) / tenureMonths))}.`);
+        } else if (repayType === 'EDI' && tenureMonths > 0) {
+          notes.push(`• Daily payments (EDI) of ${formatINR(Math.round((amount + totalInterest) / (tenureMonths * 30)))}.`);
+        }
+        notes.push(`• Total amount payable: ${formatINR(totalPayable)}.`);
+        notesEl.innerHTML = notes.map(n => `<div>${n}</div>`).join('');
       }
     }
 
@@ -616,7 +705,7 @@
             <!-- Borrower Search by Mobile Number -->
             <div class="space-y-2">
               <div class="flex gap-2">
-                <input id="repBorrowerPhone" type="tel" maxlength="10" oninput="clearTimeout(lookupTimeout); lookupTimeout = setTimeout(lookupBorrowerByPhone, 300);" placeholder="Search Borrower by Mobile Number" class="flex-1 px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+                <input id="repBorrowerPhone" type="tel" inputmode="numeric" oninput="clearTimeout(lookupTimeout); lookupTimeout = setTimeout(lookupBorrowerByPhone, 300);" onkeyup="clearTimeout(lookupTimeout); lookupTimeout = setTimeout(lookupBorrowerByPhone, 300);" onchange="lookupBorrowerByPhone();" placeholder="Search Borrower by Mobile Number" class="flex-1 px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
                 <button type="button" onclick="pickFromContacts()" class="px-3 py-2.5 rounded-xl bg-slate-100 border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-200 transition shrink-0">Contacts</button>
               </div>
               <div id="borrowerLookupStatus" class="text-[11px] min-h-[16px]"></div>
