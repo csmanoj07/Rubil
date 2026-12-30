@@ -250,7 +250,13 @@
     async function handleSaveProfile(e) {
       e.preventDefault();
       if (!currentUser) return;
+      const newPhone = (document.getElementById('editPhone')?.value || '').replace(/\D/g, '').slice(-10);
+      if (!newPhone || newPhone.length < 10) {
+        showToast('Enter a valid 10-digit mobile number.');
+        return;
+      }
       currentUser.name = document.getElementById('editName').value.trim() || currentUser.name;
+      currentUser.phone = newPhone;
       currentUser.city = document.getElementById('editCity').value.trim();
       currentUser.email = document.getElementById('editEmail').value.trim();
       saveSession(currentUser);
@@ -263,6 +269,7 @@
       }
       isEditingProfile = false;
       showToast('Profile updated!');
+      updateNavStyles();
       render();
     }
 
@@ -621,8 +628,14 @@
       const meta = STATUS_META[l.status] || STATUS_META.active;
       const role = getLoanRole(l);
       const displayName = role === 'borrower' ? (l.lenderName || l.counterparty || 'Lender') : (l.borrowerName || l.counterparty || 'Borrower');
+      const intLabel = l.interestPayable
+        ? `${l.ratePm || 0}% p.m.${l.intMethod ? ' (' + l.intMethod + ')' : ''}${l.interestAdvance ? ' • Advance' : ''}`
+        : 'No Interest';
+      const feeLabel = l.feePayable && Number(l.processingFee) > 0
+        ? `${formatINR(l.processingFee)} (${l.feeRate || 0}%)`
+        : '₹0';
       return `
-        <div onclick="switchTab('detail', '${l.id}')" class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm cursor-pointer hover:border-sky-300 transition">
+        <div onclick="switchTab('detail', '${l.id}')" class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm cursor-pointer hover:border-sky-300 transition space-y-2">
           <div class="flex items-center justify-between">
             <span class="font-bold text-sm text-slate-900">${displayName}</span>
             <span class="font-extrabold text-sm ${role === 'borrower' ? 'text-emerald-600' : 'text-sky-600'}">${formatINR(l.amount)}</span>
@@ -630,6 +643,10 @@
           <div class="flex items-center justify-between mt-2">
             <span class="text-[10px] font-bold px-2 py-0.5 rounded-full border ${meta.cls}">${meta.label}</span>
             <span class="text-[11px] text-slate-500">${l.tenure} • ${l.repayType || 'One Installment'}</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2 pt-1.5 border-t border-slate-100 text-[11px]">
+            <div class="text-slate-500">Interest: <strong class="text-slate-800">${intLabel}</strong></div>
+            <div class="text-slate-500 text-right">Proc. Fee: <strong class="text-slate-800">${feeLabel}</strong></div>
           </div>
           ${renderLiveCalcBlock(l)}
         </div>
@@ -711,8 +728,8 @@
         const lentCurrent = lent.filter(l => l.status !== 'closed');
         const lentPast = lent.filter(l => l.status === 'closed');
 
-        const positiveScore = borrowed.length ? Math.round(borrowed.reduce((s, l) => s + (l.score ?? 100), 0) / borrowed.length) : '';
-        const negativeScore = borrowed.length ? Math.max(0, 100 - positiveScore) : '';
+        const positiveScore = borrowed.length ? Math.round(borrowed.reduce((s, l) => s + (l.score ?? 100), 0) / borrowed.length) : '—';
+        const negativeScore = borrowed.length ? Math.max(0, 100 - positiveScore) : '—';
 
         el.innerHTML = `
           <div class="space-y-4">
@@ -729,11 +746,11 @@
               <div class="grid grid-cols-2 gap-3 mt-3 pt-3 border-t border-emerald-200/70">
                 <div>
                   <div class="text-[11px] text-slate-500">Total Borrowed</div>
-                  <div class="text-base font-extrabold text-slate-900 min-h-[24px]">${totalBorrowed > 0 ? formatINR(totalBorrowed) : ''}</div>
+                  <div class="text-base font-extrabold text-slate-900 min-h-[24px]">${totalBorrowed > 0 ? formatINR(totalBorrowed) : '—'}</div>
                 </div>
                 <div>
                   <div class="text-[11px] text-slate-500">Total Lent</div>
-                  <div class="text-base font-extrabold text-slate-900 min-h-[24px]">${totalLent > 0 ? formatINR(totalLent) : ''}</div>
+                  <div class="text-base font-extrabold text-slate-900 min-h-[24px]">${totalLent > 0 ? formatINR(totalLent) : '—'}</div>
                 </div>
               </div>
             </section>
@@ -884,8 +901,7 @@
             <button onclick="switchTab('home')" class="text-xs font-bold text-sky-600">← Back to Dashboard</button>
 
             <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3">
-              <div class="flex items-center justify-between">
-                <h2 class="text-base font-extrabold text-sky-700">Loan Details</h2>
+              <div class="flex items-center justify-end">
                 <span class="text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${meta.cls}">${meta.label}</span>
               </div>
 
@@ -1071,6 +1087,7 @@
                       <button type="button" onclick="toggleEditProfile()" class="text-xs font-bold text-slate-500">Cancel</button>
                     </div>
                     <input id="editName" type="text" required value="${currentUser.name || ''}" placeholder="Full Name" class="w-full box-border px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+                    <input id="editPhone" type="tel" required inputmode="numeric" value="${currentUser.phone || ''}" placeholder="Mobile Number (Required)" class="w-full box-border px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:ring-2 focus:ring-sky-500" />
                     <input id="editCity" type="text" value="${currentUser.city || ''}" placeholder="City" class="w-full box-border px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:ring-2 focus:ring-sky-500" />
                     <input id="editEmail" type="email" value="${currentUser.email || ''}" placeholder="Email (Optional)" class="w-full box-border px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:ring-2 focus:ring-sky-500" />
                     <button type="submit" class="w-full py-2 rounded-xl bg-sky-600 text-white font-bold text-xs">Save Changes</button>
