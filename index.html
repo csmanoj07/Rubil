@@ -82,8 +82,74 @@
       payment_sent: { label: 'Paid — Confirm Receipt', cls: 'bg-amber-100 text-amber-800 border-amber-200' },
       revision_requested: { label: 'Correction Requested', cls: 'bg-rose-100 text-rose-700 border-rose-200' },
       active: { label: 'Active / Confirmed', cls: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
-      closed: { label: 'Closed & Repaid', cls: 'bg-slate-200 text-slate-700 border-slate-300' }
+      closed: { label: 'Closed & Repaid', cls: 'bg-slate-200 text-slate-700 border-slate-300' },
+      disputed: { label: 'Disputed (Under Review)', cls: 'bg-rose-100 text-rose-700 border-rose-200' },
+      restructured: { label: 'Restructured', cls: 'bg-violet-100 text-violet-700 border-violet-200' },
+      delayed: { label: 'Delayed (Closed Late)', cls: 'bg-amber-100 text-amber-800 border-amber-200' },
+      settlements: { label: 'Settled', cls: 'bg-slate-200 text-slate-700 border-slate-300' },
+      written_off: { label: 'Written Off / Default', cls: 'bg-rose-200 text-rose-800 border-rose-300' }
     };
+
+    const PENDING_STATUSES = ['terms_pending', 'terms_accepted', 'payment_sent', 'revision_requested'];
+
+    const SPECIAL_HEALTH_META = {
+      closed: { score: 100, weight: 1.0 },
+      timely: { score: 100, weight: 1.0 },
+      disputed: { score: 75, weight: 0.5 },
+      restructured: { score: 65, weight: 0.75 },
+      delayed: { score: 55, weight: 1.0 },
+      settlements: { score: 30, weight: 1.25 },
+      written_off: { score: 0, weight: 1.5 }
+    };
+
+    function getLoanHealth(loan) {
+      const status = (loan.status || '').toLowerCase();
+      const cat = (loan.category || '').toLowerCase();
+
+      if (PENDING_STATUSES.includes(status)) {
+        return { score: null, weight: 0, label: '—', colorCls: 'text-slate-700' };
+      }
+
+      if (SPECIAL_HEALTH_META[status]) {
+        const { score, weight } = SPECIAL_HEALTH_META[status];
+        return formatHealthResult(score, weight);
+      }
+
+      if (SPECIAL_HEALTH_META[cat]) {
+        const { score, weight } = SPECIAL_HEALTH_META[cat];
+        return formatHealthResult(score, weight);
+      }
+
+      // Active loan scoring
+      const repayType = loan.repayType || 'One Installment';
+      const tenureMonths = Math.max(1, Number(loan.tenureMonths) || 1);
+
+      if (repayType === 'EMI' || repayType === 'EDI') {
+        const totalScheduled = Math.max(1, Number(loan.totalScheduled) || (repayType === 'EDI' ? tenureMonths * 30 : tenureMonths));
+        const latePaid = Math.max(0, Number(loan.latePaid) || 0);
+        const missedOverdue = Math.max(0, Number(loan.missedOverdue) || 0);
+        const penaltyRate = ((0.25 * latePaid) + (1.0 * missedOverdue)) / totalScheduled;
+        const score = Math.max(0, Math.round(100 * (1 - penaltyRate)));
+        return formatHealthResult(score, 1.0);
+      }
+
+      // One Installment (Bullet Repayment)
+      const daysPastDue = Math.max(0, Number(loan.daysPastDue) || 0);
+      let score = 100;
+      if (daysPastDue >= 1 && daysPastDue <= 7) score = 92;
+      else if (daysPastDue >= 8 && daysPastDue <= 30) score = 80;
+      else if (daysPastDue >= 31 && daysPastDue <= 90) score = 55;
+      else if (daysPastDue > 90) score = 20;
+
+      return formatHealthResult(score, 1.0);
+    }
+
+    function formatHealthResult(score, weight) {
+      let colorCls = 'text-emerald-600';
+      if (score < 60) colorCls = 'text-rose-600';
+      else if (score < 85) colorCls = 'text-amber-600';
+      return { score, weight, label: `${score}`, colorCls };
+    }
 
     function getStatusMeta(loan) {
       const base = STATUS_META[loan.status] || STATUS_META.active;
@@ -571,7 +637,7 @@
         advanceInterest,
         totalPayable,
         status: 'terms_pending',
-        score: 100,
+        score: null,
         createdAtMs: Date.now(),
         audit: [
           { text: `Above details/terms sent by ${lenderName} to ${borrower} on: ${sentAt}` }
@@ -648,6 +714,7 @@
       const meta = getStatusMeta(l);
       const role = getLoanRole(l);
       const otherName = role === 'borrower' ? (l.lenderName || 'Lender') : (l.borrowerName || l.counterparty || 'Borrower');
+      const health = getLoanHealth(l);
       return `
         <div onclick="switchTab('detail', '${l.id}')" class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm cursor-pointer hover:border-sky-300 transition space-y-2">
           <div class="flex items-center justify-between gap-2">
@@ -658,7 +725,7 @@
             <span class="inline-block text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${meta.cls}">${meta.label}</span>
           </div>
           <div class="flex items-center justify-between text-[11px] text-slate-500 pt-0.5">
-            <span>Loan Health: <strong class="text-slate-700">—</strong></span>
+            <span>Loan Health: <strong class="${health.colorCls}">${health.label}</strong></span>
             <span class="font-semibold text-sky-600">View Details →</span>
           </div>
         </div>
@@ -740,8 +807,20 @@
         const lentCurrent = lent.filter(l => l.status !== 'closed');
         const lentPast = lent.filter(l => l.status === 'closed');
 
-        const positiveScore = borrowed.length ? Math.round(borrowed.reduce((s, l) => s + (l.score ?? 100), 0) / borrowed.length) : '—';
-        const negativeScore = borrowed.length ? Math.max(0, 100 - positiveScore) : '—';
+        // Weighted Credit Rating (Eligible loans >= ₹500 that are active/closed)
+        let weightedSum = 0;
+        let totalWeight = 0;
+        borrowed.forEach(l => {
+          const amt = Number(l.amount) || 0;
+          if (amt < 500) return;
+          const h = getLoanHealth(l);
+          if (h.score === null || h.weight <= 0) return;
+          const w = amt * h.weight;
+          weightedSum += h.score * w;
+          totalWeight += w;
+        });
+        const positiveScore = totalWeight > 0 ? Math.round(weightedSum / totalWeight) : '—';
+        const negativeScore = totalWeight > 0 ? Math.max(0, 100 - positiveScore) : '—';
 
         el.innerHTML = `
           <div class="space-y-4">
