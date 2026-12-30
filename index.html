@@ -366,6 +366,16 @@
       statusEl.textContent = 'Not registered yet — you can still enter their name.';
     }
 
+    function getOverallTotalPayable(loan) {
+      const amount = Number(loan.amount) || 0;
+      const tenureMonths = Number(loan.tenureMonths) || 1;
+      const interestYes = Boolean(loan.interestPayable);
+      const ratePm = interestYes ? (Number(loan.ratePm) || 0) : 0;
+      const feeAmount = Number(loan.processingFee) || 0;
+      const totalInterest = Number(loan.totalInterest) || Math.round(amount * (ratePm / 100) * tenureMonths);
+      return amount + totalInterest + feeAmount;
+    }
+
     function getPayableInEnd(loan) {
       const amount = Number(loan.amount) || 0;
       const tenureMonths = Number(loan.tenureMonths) || 1;
@@ -420,8 +430,7 @@
     }
 
     function renderLiveCalcBlock(loan) {
-      const payableInEnd = getPayableInEnd(loan);
-      const isOneInst = (loan.repayType || 'One Installment') === 'One Installment';
+      const overallTotal = getOverallTotalPayable(loan);
       const notesHtml = buildLoanNotes(loan).map(n => `<div>${n}</div>`).join('');
       return `
         <div class="rounded-xl p-3 bg-gradient-to-br from-emerald-50 to-sky-50 border border-emerald-200 space-y-1 mt-2.5">
@@ -430,7 +439,7 @@
           <div class="flex justify-between text-[11px] text-slate-600"><span>Total Interest</span><span class="font-bold text-slate-900">${formatINR(loan.totalInterest || 0)}</span></div>
           <div class="flex justify-between text-[11px] text-slate-600"><span>Processing Fee</span><span class="font-bold text-slate-900">${formatINR(loan.processingFee || 0)}</span></div>
           <div class="flex justify-between text-xs font-extrabold text-slate-900 pt-1.5 border-t border-emerald-200/70">
-            <span>${isOneInst ? 'Total Payable in the End' : 'Amount Payable'}</span><span class="text-emerald-700">${formatINR(payableInEnd)}</span>
+            <span>Total Payable</span><span class="text-emerald-700">${formatINR(overallTotal)}</span>
           </div>
           <div class="text-[10px] text-sky-800 space-y-0.5 pt-1">${notesHtml}</div>
         </div>
@@ -462,18 +471,17 @@
       const totalInterest = Math.round(amount * (ratePm / 100) * tenureMonths);
       const feeAmount = Math.round(amount * (feeRate / 100));
       const advanceInterest = interestAdvance ? monthlyInt : 0;
-      const payableInEnd = getPayableInEnd({
-        amount, tenureMonths, repayType, interestPayable: interestYes,
-        interestAdvance, ratePm, intMethod, processingFee: feeAmount,
-        totalInterest, advanceInterest
+      const overallTotal = getOverallTotalPayable({
+        amount, tenureMonths, interestPayable: interestYes,
+        ratePm, processingFee: feeAmount, totalInterest
       });
 
       const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
       setTxt('calcPrincipal', formatINR(amount));
       setTxt('calcInterest', formatINR(totalInterest));
       setTxt('calcFee', formatINR(feeAmount));
-      setTxt('calcTotalLabel', isOneInst ? 'Total Payable in the End' : 'Amount Payable');
-      setTxt('calcTotal', formatINR(payableInEnd));
+      setTxt('calcTotalLabel', 'Total Payable');
+      setTxt('calcTotal', formatINR(overallTotal));
 
       const notesEl = document.getElementById('calcNotes');
       if (notesEl) {
@@ -521,10 +529,9 @@
       const monthlyInt = Math.round(amount * (ratePm / 100));
       const totalInterest = Math.round(amount * (ratePm / 100) * tenureMonths);
       const advanceInterest = interestAdvance ? monthlyInt : 0;
-      const totalPayable = getPayableInEnd({
-        amount, tenureMonths, repayType, interestPayable,
-        interestAdvance, ratePm, intMethod, processingFee: feeAmount,
-        totalInterest, advanceInterest
+      const totalPayable = getOverallTotalPayable({
+        amount, tenureMonths, interestPayable,
+        ratePm, processingFee: feeAmount, totalInterest
       });
       const lenderPhone = (currentUser?.phone || '').replace(/\D/g, '').slice(-10);
       const lenderName = currentUser?.name || 'Lender';
@@ -628,12 +635,6 @@
       const meta = STATUS_META[l.status] || STATUS_META.active;
       const role = getLoanRole(l);
       const displayName = role === 'borrower' ? (l.lenderName || l.counterparty || 'Lender') : (l.borrowerName || l.counterparty || 'Borrower');
-      const intLabel = l.interestPayable
-        ? `${l.ratePm || 0}% p.m.${l.intMethod ? ' (' + l.intMethod + ')' : ''}${l.interestAdvance ? ' • Advance' : ''}`
-        : 'No Interest';
-      const feeLabel = l.feePayable && Number(l.processingFee) > 0
-        ? `${formatINR(l.processingFee)} (${l.feeRate || 0}%)`
-        : '₹0';
       return `
         <div onclick="switchTab('detail', '${l.id}')" class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm cursor-pointer hover:border-sky-300 transition space-y-2">
           <div class="flex items-center justify-between">
@@ -643,10 +644,6 @@
           <div class="flex items-center justify-between mt-2">
             <span class="text-[10px] font-bold px-2 py-0.5 rounded-full border ${meta.cls}">${meta.label}</span>
             <span class="text-[11px] text-slate-500">${l.tenure} • ${l.repayType || 'One Installment'}</span>
-          </div>
-          <div class="grid grid-cols-2 gap-2 pt-1.5 border-t border-slate-100 text-[11px]">
-            <div class="text-slate-500">Interest: <strong class="text-slate-800">${intLabel}</strong></div>
-            <div class="text-slate-500 text-right">Proc. Fee: <strong class="text-slate-800">${feeLabel}</strong></div>
           </div>
           ${renderLiveCalcBlock(l)}
         </div>
@@ -876,7 +873,7 @@
               <div class="flex justify-between text-xs text-slate-600"><span>Total Interest</span><span id="calcInterest" class="font-bold text-slate-900">₹0</span></div>
               <div class="flex justify-between text-xs text-slate-600"><span>Processing Fee</span><span id="calcFee" class="font-bold text-slate-900">₹0</span></div>
               <div class="flex justify-between text-sm font-extrabold text-slate-900 pt-2 border-t border-emerald-200/70">
-                <span id="calcTotalLabel">Total Payable in the End</span><span id="calcTotal" class="text-emerald-700 text-base">₹0</span>
+                <span id="calcTotalLabel">Total Payable</span><span id="calcTotal" class="text-emerald-700 text-base">₹0</span>
               </div>
               <div id="calcNotes" class="text-[11px] text-sky-800 space-y-1 pt-1"></div>
             </div>
