@@ -365,16 +365,19 @@
       const repayType = document.getElementById('repType')?.value || 'One Installment';
       const interestYes = document.getElementById('repInterestYes')?.checked ?? false;
       const interestFields = document.getElementById('repInterestFields');
-      const interestAdvance = interestYes && (document.getElementById('repInterestAdvance')?.checked ?? false);
+      const isOneInst = repayType === 'One Installment';
+      const intAdvWrap = document.getElementById('repInterestAdvanceWrap');
+      const interestAdvance = interestYes && isOneInst && (document.getElementById('repInterestAdvance')?.checked ?? false);
       const ratePm = interestYes ? (Number(document.getElementById('repRate')?.value) || 0) : 0;
       const intMethodWrap = document.getElementById('repInterestMethodWrap');
-      const intMethod = (interestYes && repayType === 'One Installment') ? (document.getElementById('repInterestMethod')?.value || 'With Principal') : '';
+      const intMethod = (interestYes && isOneInst) ? (document.getElementById('repInterestMethod')?.value || 'With Principal') : '';
       const feeYes = document.getElementById('repFeeYes')?.checked ?? false;
       const feeFields = document.getElementById('repFeeFields');
       const feeRate = feeYes ? (Number(document.getElementById('repFeeRate')?.value) || 0) : 0;
 
       if (interestFields) interestFields.classList.toggle('hidden', !interestYes);
-      if (intMethodWrap) intMethodWrap.classList.toggle('hidden', !(interestYes && repayType === 'One Installment'));
+      if (intAdvWrap) intAdvWrap.classList.toggle('hidden', !(interestYes && isOneInst));
+      if (intMethodWrap) intMethodWrap.classList.toggle('hidden', !(interestYes && isOneInst));
       if (feeFields) feeFields.classList.toggle('hidden', !feeYes);
 
       const monthlyInt = Math.round(amount * (ratePm / 100));
@@ -427,7 +430,7 @@
       const tenureMonths = Number(document.getElementById('repTenureMonths')?.value) || 1;
       const repayType = document.getElementById('repType')?.value || 'One Installment';
       const interestPayable = document.getElementById('repInterestYes')?.checked ?? false;
-      const interestAdvance = interestPayable && (document.getElementById('repInterestAdvance')?.checked ?? false);
+      const interestAdvance = interestPayable && repayType === 'One Installment' && (document.getElementById('repInterestAdvance')?.checked ?? false);
       const ratePm = interestPayable ? (Number(document.getElementById('repRate')?.value) || 0) : 0;
       const intMethod = (interestPayable && repayType === 'One Installment') ? (document.getElementById('repInterestMethod')?.value || 'With Principal') : '';
       const feePayable = document.getElementById('repFeeYes')?.checked ?? false;
@@ -746,7 +749,7 @@
               </label>
               <div id="repInterestFields" class="hidden space-y-2 pt-1">
                 <input id="repRate" type="number" step="0.1" min="0" value="2" oninput="recalcLoanSummary()" placeholder="Rate of Interest (% p.m.)" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:ring-2 focus:ring-sky-500" />
-                <label class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                <label id="repInterestAdvanceWrap" class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
                   <input id="repInterestAdvance" type="checkbox" onchange="recalcLoanSummary()" class="w-4 h-4 accent-sky-600" />
                   Is interest payable in advance?
                 </label>
