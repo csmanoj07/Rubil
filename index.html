@@ -634,16 +634,36 @@
     function renderLoanCard(l) {
       const meta = STATUS_META[l.status] || STATUS_META.active;
       const role = getLoanRole(l);
-      const displayName = role === 'borrower' ? (l.lenderName || l.counterparty || 'Lender') : (l.borrowerName || l.counterparty || 'Borrower');
       return `
-        <div onclick="switchTab('detail', '${l.id}')" class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm cursor-pointer hover:border-sky-300 transition space-y-2">
-          <div class="flex items-center justify-between">
-            <span class="font-bold text-sm text-slate-900">${displayName}</span>
-            <span class="font-extrabold text-sm ${role === 'borrower' ? 'text-emerald-600' : 'text-sky-600'}">${formatINR(l.amount)}</span>
+        <div onclick="switchTab('detail', '${l.id}')" class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm cursor-pointer hover:border-sky-300 transition space-y-2.5">
+          <div class="flex items-center justify-end">
+            <span class="text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${meta.cls}">${meta.label}</span>
           </div>
-          <div class="flex items-center justify-between mt-2">
-            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full border ${meta.cls}">${meta.label}</span>
-            <span class="text-[11px] text-slate-500">${l.tenure} • ${l.repayType || 'One Installment'}</span>
+          <div class="grid grid-cols-2 gap-2.5 text-xs">
+            <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+              <div class="text-[10px] text-slate-500 font-bold uppercase">Borrower</div>
+              <div class="font-bold text-slate-900 mt-0.5">${l.borrowerName || l.counterparty || 'Borrower'}</div>
+              ${l.borrowerPhone ? `<div class="text-[10px] text-slate-500">${l.borrowerPhone}</div>` : ''}
+            </div>
+            <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+              <div class="text-[10px] text-slate-500 font-bold uppercase">Lender</div>
+              <div class="font-bold text-slate-900 mt-0.5">${l.lenderName || '—'}</div>
+              ${l.lenderPhone ? `<div class="text-[10px] text-slate-500">${l.lenderPhone}</div>` : ''}
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-2.5 text-xs">
+            <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+              <div class="text-[10px] text-slate-500 font-bold uppercase">Amount (INR)</div>
+              <div class="font-extrabold text-sm ${role === 'borrower' ? 'text-emerald-700' : 'text-sky-700'} mt-0.5">${formatINR(l.amount)}</div>
+            </div>
+            <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+              <div class="text-[10px] text-slate-500 font-bold uppercase">Tenure</div>
+              <div class="font-bold text-slate-900 mt-0.5">${l.tenure}</div>
+            </div>
+          </div>
+          <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200 text-xs flex justify-between">
+            <span class="text-slate-500 font-semibold">Repayment Option</span>
+            <span class="font-bold text-slate-900">${l.repayType || 'One Installment'}</span>
           </div>
           ${renderLiveCalcBlock(l)}
         </div>
