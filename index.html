@@ -521,6 +521,7 @@
       });
       const lenderPhone = (currentUser?.phone || '').replace(/\D/g, '').slice(-10);
       const lenderName = currentUser?.name || 'Lender';
+      const sentAt = new Date().toLocaleString('en-IN');
 
       const newLoan = {
         id: 'L' + Date.now(),
@@ -547,7 +548,7 @@
         score: 100,
         createdAtMs: Date.now(),
         audit: [
-          { time: new Date().toLocaleString('en-IN'), text: `Above details/terms sent by ${lenderName} to ${borrower}.` }
+          { text: `Above details/terms sent by ${lenderName} to ${borrower} on: ${sentAt}` }
         ]
       };
       loans.unshift(newLoan);
@@ -948,7 +949,7 @@
                   <div>
                     ${a.actor ? `<div class="text-[11px] font-bold text-slate-900">${a.actor}</div>` : ''}
                     <div class="text-xs text-slate-600">${a.text}</div>
-                    <div class="text-[10px] text-slate-400 mt-0.5">${a.time}</div>
+                    ${a.time ? `<div class="text-[10px] text-slate-400 mt-0.5">${a.time}</div>` : ''}
                   </div>
                 `).join('')}
               </div>
