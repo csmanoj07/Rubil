@@ -142,10 +142,10 @@
     }
 
     function updateNavStyles() {
-      const myPhone = (currentUser?.phone || '').replace(/\D/g, '');
+      const myPhone = (currentUser?.phone || '').replace(/\D/g, '').slice(-10);
       const pendingCount = currentUser ? loans.filter(l => {
-        const isBorrower = (l.borrowerPhone || '').replace(/\D/g, '') === myPhone;
-        const isLender = (l.lenderPhone || '').replace(/\D/g, '') === myPhone;
+        const isBorrower = myPhone && (l.borrowerPhone || '').replace(/\D/g, '').slice(-10) === myPhone;
+        const isLender = myPhone && (l.lenderPhone || '').replace(/\D/g, '').slice(-10) === myPhone;
         if (isBorrower && (l.status === 'terms_pending' || l.status === 'payment_sent')) return true;
         if (isLender && (l.status === 'terms_accepted' || l.status === 'revision_requested')) return true;
         return false;
@@ -359,6 +359,59 @@
       statusEl.textContent = 'Not registered yet — you can still enter their name.';
     }
 
+    function getPayableInEnd(loan) {
+      const amount = Number(loan.amount) || 0;
+      const tenureMonths = Number(loan.tenureMonths) || 1;
+      const repayType = loan.repayType || 'One Installment';
+      const interestYes = Boolean(loan.interestPayable);
+      const ratePm = interestYes ? (Number(loan.ratePm) || 0) : 0;
+      const intMethod = loan.intMethod || 'With Principal';
+      const monthlyInt = Math.round(amount * (ratePm / 100));
+      const totalInterest = Number(loan.totalInterest) || Math.round(amount * (ratePm / 100) * tenureMonths);
+      const advanceInterest = (loan.interestAdvance && repayType === 'One Installment') ? (Number(loan.advanceInterest) || monthlyInt) : 0;
+
+      if (repayType === 'One Installment') {
+        if (interestYes && intMethod === 'Monthly') {
+          return amount;
+        }
+        return Math.max(0, amount + totalInterest - advanceInterest);
+      }
+      return amount + totalInterest;
+    }
+
+    function buildLoanNotes(loan) {
+      const amount = Number(loan.amount) || 0;
+      const tenureMonths = Number(loan.tenureMonths) || 1;
+      const repayType = loan.repayType || 'One Installment';
+      const interestYes = Boolean(loan.interestPayable);
+      const ratePm = interestYes ? (Number(loan.ratePm) || 0) : 0;
+      const intMethod = loan.intMethod || 'With Principal';
+      const feeAmount = Number(loan.processingFee) || 0;
+      const monthlyInt = Math.round(amount * (ratePm / 100));
+      const totalInterest = Number(loan.totalInterest) || Math.round(amount * (ratePm / 100) * tenureMonths);
+      const advanceInterest = (loan.interestAdvance && repayType === 'One Installment') ? (Number(loan.advanceInterest) || monthlyInt) : 0;
+      const netDisbursed = Math.max(0, amount - feeAmount - advanceInterest);
+      const payableInEnd = getPayableInEnd(loan);
+
+      const notes = [];
+      if (feeAmount > 0) notes.push(`• Processing fee of ${formatINR(feeAmount)} deducted in advance.`);
+      if (advanceInterest > 0) notes.push(`• First month's interest of ${formatINR(advanceInterest)} deducted in advance.`);
+      if (feeAmount > 0 || advanceInterest > 0) notes.push(`• Net disbursed amount: ${formatINR(netDisbursed)}.`);
+      if (interestYes && repayType === 'One Installment') {
+        notes.push(intMethod === 'Monthly'
+          ? `• Interest of ${formatINR(monthlyInt)} payable monthly.`
+          : `• Interest of ${formatINR(Math.max(0, totalInterest - advanceInterest))} payable with principal.`);
+      } else if (repayType === 'EMI' && tenureMonths > 0) {
+        notes.push(`• Monthly payments (EMI) of ${formatINR(Math.round((amount + totalInterest) / tenureMonths))}.`);
+      } else if (repayType === 'EDI' && tenureMonths > 0) {
+        notes.push(`• Daily payments (EDI) of ${formatINR(Math.round((amount + totalInterest) / (tenureMonths * 30)))}.`);
+      }
+      notes.push(repayType === 'One Installment'
+        ? `• Total payable in the end: ${formatINR(payableInEnd)}.`
+        : `• Total amount payable: ${formatINR(payableInEnd)}.`);
+      return notes;
+    }
+
     function recalcLoanSummary() {
       const amount = Number(document.getElementById('repAmount')?.value) || 0;
       const tenureMonths = Number(document.getElementById('repTenureMonths')?.value) || 1;
@@ -385,30 +438,26 @@
       const feeAmount = Math.round(amount * (feeRate / 100));
       const advanceInterest = interestAdvance ? monthlyInt : 0;
       const netDisbursed = Math.max(0, amount - feeAmount - advanceInterest);
-      const totalPayable = amount + totalInterest + feeAmount;
+      const payableInEnd = getPayableInEnd({
+        amount, tenureMonths, repayType, interestPayable: interestYes,
+        interestAdvance, ratePm, intMethod, processingFee: feeAmount,
+        totalInterest, advanceInterest
+      });
 
       const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
       setTxt('calcPrincipal', formatINR(amount));
       setTxt('calcInterest', formatINR(totalInterest));
       setTxt('calcFee', formatINR(feeAmount));
-      setTxt('calcTotal', formatINR(totalPayable));
+      setTxt('calcTotalLabel', isOneInst ? 'Total Payable in the End' : 'Amount Payable');
+      setTxt('calcTotal', formatINR(payableInEnd));
 
       const notesEl = document.getElementById('calcNotes');
       if (notesEl) {
-        const notes = [];
-        if (feeAmount > 0) notes.push(`• Processing fee of ${formatINR(feeAmount)} deducted in advance.`);
-        if (advanceInterest > 0) notes.push(`• First month's interest of ${formatINR(advanceInterest)} deducted in advance.`);
-        if (feeAmount > 0 || advanceInterest > 0) notes.push(`• Net disbursed amount: ${formatINR(netDisbursed)}.`);
-        if (interestYes && repayType === 'One Installment') {
-          notes.push(intMethod === 'Monthly'
-            ? `• Interest of ${formatINR(monthlyInt)} payable monthly.`
-            : `• Interest of ${formatINR(totalInterest)} payable with principal.`);
-        } else if (repayType === 'EMI' && tenureMonths > 0) {
-          notes.push(`• Monthly payments (EMI) of ${formatINR(Math.round((amount + totalInterest) / tenureMonths))}.`);
-        } else if (repayType === 'EDI' && tenureMonths > 0) {
-          notes.push(`• Daily payments (EDI) of ${formatINR(Math.round((amount + totalInterest) / (tenureMonths * 30)))}.`);
-        }
-        notes.push(`• Total amount payable: ${formatINR(totalPayable)}.`);
+        const notes = buildLoanNotes({
+          amount, tenureMonths, repayType, interestPayable: interestYes,
+          interestAdvance, ratePm, intMethod, processingFee: feeAmount,
+          totalInterest, advanceInterest
+        });
         notesEl.innerHTML = notes.map(n => `<div>${n}</div>`).join('');
       }
     }
@@ -422,6 +471,7 @@
         }
       }
     }
+
     async function handleReportLoan(e) {
       e.preventDefault();
       const borrowerPhone = (document.getElementById('repBorrowerPhone')?.value || '').replace(/\D/g, '').slice(-10);
@@ -447,7 +497,11 @@
       const monthlyInt = Math.round(amount * (ratePm / 100));
       const totalInterest = Math.round(amount * (ratePm / 100) * tenureMonths);
       const advanceInterest = interestAdvance ? monthlyInt : 0;
-      const totalPayable = amount + totalInterest + feeAmount;
+      const totalPayable = getPayableInEnd({
+        amount, tenureMonths, repayType, interestPayable,
+        interestAdvance, ratePm, intMethod, processingFee: feeAmount,
+        totalInterest, advanceInterest
+      });
       const lenderPhone = (currentUser?.phone || '').replace(/\D/g, '').slice(-10);
       const lenderName = currentUser?.name || 'Lender';
 
@@ -536,10 +590,13 @@
     }
 
     function getLoanRole(l) {
-      const myPhone = (currentUser?.phone || '').replace(/\D/g, '');
-      if (l.borrowerPhone && l.borrowerPhone === myPhone) return 'borrower';
-      if (l.lenderPhone && l.lenderPhone === myPhone) return 'lender';
-      return l.role || 'lender';
+      const myPhone = (currentUser?.phone || '').replace(/\D/g, '').slice(-10);
+      if (!myPhone) return null;
+      const bPhone = (l.borrowerPhone || '').replace(/\D/g, '').slice(-10);
+      const lPhone = (l.lenderPhone || '').replace(/\D/g, '').slice(-10);
+      if (bPhone && bPhone === myPhone) return 'borrower';
+      if (lPhone && lPhone === myPhone) return 'lender';
+      return null;
     }
 
     function renderLoanCard(l) {
@@ -783,7 +840,7 @@
               <div class="flex justify-between text-xs text-slate-600"><span>Total Interest</span><span id="calcInterest" class="font-bold text-slate-900">₹0</span></div>
               <div class="flex justify-between text-xs text-slate-600"><span>Processing Fee</span><span id="calcFee" class="font-bold text-slate-900">₹0</span></div>
               <div class="flex justify-between text-sm font-extrabold text-slate-900 pt-2 border-t border-emerald-200/70">
-                <span>Amount Payable</span><span id="calcTotal" class="text-emerald-700 text-base">₹0</span>
+                <span id="calcTotalLabel">Total Payable in the End</span><span id="calcTotal" class="text-emerald-700 text-base">₹0</span>
               </div>
               <div id="calcNotes" class="text-[11px] text-sky-800 space-y-1 pt-1"></div>
             </div>
@@ -803,6 +860,9 @@
         if (!loan) { switchTab('home'); return; }
         const meta = STATUS_META[loan.status] || STATUS_META.active;
         const role = getLoanRole(loan);
+        const payableInEnd = getPayableInEnd(loan);
+        const isOneInst = (loan.repayType || 'One Installment') === 'One Installment';
+        const notesHtml = buildLoanNotes(loan).map(n => `<div>${n}</div>`).join('');
         el.innerHTML = `
           <div class="space-y-4">
             <button onclick="switchTab('home')" class="text-xs font-bold text-sky-600">← Back to Dashboard</button>
@@ -842,21 +902,16 @@
                 <span class="font-bold text-slate-900">${loan.repayType || 'One Installment'}</span>
               </div>
 
-              <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200 text-xs space-y-1">
-                <div class="flex justify-between">
-                  <span class="text-slate-500 font-semibold">Interest Rate</span>
-                  <span class="font-bold text-slate-900">${loan.rate || '0% p.m.'}</span>
+              <!-- Live Calculation & Notes Box (Same for Lender & Borrower) -->
+              <div class="rounded-2xl p-3.5 bg-gradient-to-br from-emerald-50 to-sky-50 border border-emerald-200 space-y-1.5">
+                <div class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700">Live Calculation</div>
+                <div class="flex justify-between text-xs text-slate-600"><span>Principal</span><span class="font-bold text-slate-900">${formatINR(loan.amount)}</span></div>
+                <div class="flex justify-between text-xs text-slate-600"><span>Total Interest</span><span class="font-bold text-slate-900">${formatINR(loan.totalInterest || 0)}</span></div>
+                <div class="flex justify-between text-xs text-slate-600"><span>Processing Fee</span><span class="font-bold text-slate-900">${formatINR(loan.processingFee || 0)}</span></div>
+                <div class="flex justify-between text-sm font-extrabold text-slate-900 pt-2 border-t border-emerald-200/70">
+                  <span>${isOneInst ? 'Total Payable in the End' : 'Amount Payable'}</span><span class="text-emerald-700 text-base">${formatINR(payableInEnd)}</span>
                 </div>
-                ${loan.interestAdvance ? `<div class="text-[10px] text-sky-700 font-semibold">• First month's interest deducted in advance (${formatINR(loan.advanceInterest)})</div>` : ''}
-                <div class="flex justify-between">
-                  <span class="text-slate-500 font-semibold">Processing Fee</span>
-                  <span class="font-bold text-slate-900">${formatINR(loan.processingFee || 0)}</span>
-                </div>
-              </div>
-
-              <div class="rounded-2xl p-3 bg-gradient-to-br from-emerald-50 to-sky-50 border border-emerald-200 flex justify-between items-center">
-                <span class="text-xs font-extrabold text-slate-800">Total Amount Payable</span>
-                <span class="text-lg font-black text-emerald-700">${formatINR(loan.totalPayable || loan.amount)}</span>
+                <div class="text-[11px] text-sky-800 space-y-1 pt-1">${notesHtml}</div>
               </div>
             </div>
 
@@ -900,10 +955,10 @@
 
       // ALERTS (Only actionable alerts for YOU — no Audit Trail here)
       if (activeTab === 'alerts') {
-        const myPhone = (currentUser?.phone || '').replace(/\D/g, '');
+        const myPhone = (currentUser?.phone || '').replace(/\D/g, '').slice(-10);
         const pending = loans.filter(l => {
-          const isBorrower = (l.borrowerPhone || '').replace(/\D/g, '') === myPhone;
-          const isLender = (l.lenderPhone || '').replace(/\D/g, '') === myPhone;
+          const isBorrower = myPhone && (l.borrowerPhone || '').replace(/\D/g, '').slice(-10) === myPhone;
+          const isLender = myPhone && (l.lenderPhone || '').replace(/\D/g, '').slice(-10) === myPhone;
           if (isBorrower && (l.status === 'terms_pending' || l.status === 'payment_sent')) return true;
           if (isLender && (l.status === 'terms_accepted' || l.status === 'revision_requested')) return true;
           return false;
@@ -926,18 +981,6 @@
                 </div>
               `;
             }).join('') : '<div class="bg-white rounded-2xl p-6 text-center text-xs text-slate-400 border border-slate-200">No pending alerts right now.</div>'}
-          </div>
-        `;
-        return;
-      }
-
-      // ALERTS
-      if (activeTab === 'alerts') {
-        const pending = loans.filter(l => l.status === 'paid_awaiting_confirm' || l.status === 'revision_requested');
-        el.innerHTML = `
-          <div class="space-y-3">
-            <h2 class="text-base font-extrabold text-slate-900">Alerts</h2>
-            ${pending.length ? pending.map(renderLoanCard).join('') : '<div class="bg-white rounded-2xl p-6 text-center text-xs text-slate-400 border border-slate-200">No pending alerts right now.</div>'}
           </div>
         `;
         return;
