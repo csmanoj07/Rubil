@@ -530,7 +530,7 @@
         score: 100,
         createdAtMs: Date.now(),
         audit: [
-          { time: new Date().toLocaleString('en-IN'), actor: lenderName + ' (Lender)', text: `Sent loan terms of ${formatINR(amount)} (${repayType}, ${tenureLabel}, ${rateLabel}) to ${borrower} for acceptance.` }
+          { time: new Date().toLocaleString('en-IN'), text: `Above details/terms sent by ${lenderName} to ${borrower}.` }
         ]
       };
       loans.unshift(newLoan);
@@ -854,7 +854,7 @@
         return;
       }
 
-      // LOAN DETAIL & AUDIT TRAIL (Mirrors Report Loan Form Layout)
+      // LOAN DETAIL & ACTIVITY LOG (Mirrors Report Loan Form Layout)
       if (activeTab === 'detail') {
         const loan = loans.find(l => l.id === selectedLoanId);
         if (!loan) { switchTab('home'); return; }
@@ -935,13 +935,13 @@
               <button onclick="markClosed('${loan.id}')" class="w-full py-3 rounded-xl bg-slate-900 text-white font-bold text-xs shadow-sm">Mark Repaid &amp; Close Loan</button>
             ` : ''}
 
-            <!-- Audit Trail inside Loan Card -->
+            <!-- Activity Log inside Loan Card -->
             <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
-              <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-500 mb-3">Audit Trail</h3>
+              <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-500 mb-3">Activity Log</h3>
               <div class="space-y-3 border-l-2 border-slate-200 pl-3">
                 ${(loan.audit || []).map(a => `
                   <div>
-                    <div class="text-[11px] font-bold text-slate-900">${a.actor}</div>
+                    ${a.actor ? `<div class="text-[11px] font-bold text-slate-900">${a.actor}</div>` : ''}
                     <div class="text-xs text-slate-600">${a.text}</div>
                     <div class="text-[10px] text-slate-400 mt-0.5">${a.time}</div>
                   </div>
@@ -953,7 +953,7 @@
         return;
       }
 
-      // ALERTS (Only actionable alerts for YOU — no Audit Trail here)
+      // ALERTS (Only actionable alerts for YOU — no Activity Log here)
       if (activeTab === 'alerts') {
         const myPhone = (currentUser?.phone || '').replace(/\D/g, '').slice(-10);
         const pending = loans.filter(l => {
@@ -1046,7 +1046,7 @@
               </div>
 
               <div class="flex items-center justify-center gap-2 text-[10px] text-slate-500 px-2 pt-1">
-                <span>🔒 Encrypted Audit Trail</span>
+                <span>🔒 Encrypted Activity Log</span>
               </div>
             </div>
           `;
@@ -1156,7 +1156,7 @@
     (async () => {
       try {
         if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-          await signInWithCustomToken(auth, __initial_auth_token);
+          await signInAnonymously(auth);
         } else {
           await signInAnonymously(auth);
         }
