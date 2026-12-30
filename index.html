@@ -74,9 +74,12 @@
     let fbHelpers = {};
     let loans = [];
     let isEditingProfile = false;
+    let unsubLoans = null;
 
     const STATUS_META = {
-      paid_awaiting_confirm: { label: 'Paid — Confirm Receipt', cls: 'bg-amber-100 text-amber-800 border-amber-200' },
+      terms_pending: { label: 'Terms Sent — Awaiting Acceptance', cls: 'bg-amber-100 text-amber-800 border-amber-200' },
+      terms_accepted: { label: 'Terms Accepted — Pay & Confirm', cls: 'bg-sky-100 text-sky-700 border-sky-200' },
+      payment_sent: { label: 'Paid — Confirm Receipt', cls: 'bg-amber-100 text-amber-800 border-amber-200' },
       revision_requested: { label: 'Correction Requested', cls: 'bg-rose-100 text-rose-700 border-rose-200' },
       active: { label: 'Active / Confirmed', cls: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
       closed: { label: 'Closed & Repaid', cls: 'bg-slate-200 text-slate-700 border-slate-300' }
@@ -139,7 +142,14 @@
     }
 
     function updateNavStyles() {
-      const pendingCount = loans.filter(l => l.status === 'revision_requested' || l.status === 'paid_awaiting_confirm').length;
+      const myPhone = (currentUser?.phone || '').replace(/\D/g, '');
+      const pendingCount = currentUser ? loans.filter(l => {
+        const isBorrower = (l.borrowerPhone || '').replace(/\D/g, '') === myPhone;
+        const isLender = (l.lenderPhone || '').replace(/\D/g, '') === myPhone;
+        if (isBorrower && (l.status === 'terms_pending' || l.status === 'payment_sent')) return true;
+        if (isLender && (l.status === 'terms_accepted' || l.status === 'revision_requested')) return true;
+        return false;
+      }).length : 0;
       const badge = document.getElementById('alertBadge');
       if (badge) {
         badge.textContent = pendingCount;
@@ -164,6 +174,26 @@
     }
 
     // --- Auth Actions ---
+    function saveSession(user) {
+      currentUser = user;
+      try { localStorage.setItem('rubil_user', JSON.stringify(user)); } catch (e) {}
+    }
+
+    function clearSession() {
+      currentUser = null;
+      try { localStorage.removeItem('rubil_user'); } catch (e) {}
+    }
+
+    function loadSession() {
+      try {
+        const saved = localStorage.getItem('rubil_user');
+        if (saved) {
+          currentUser = JSON.parse(saved);
+          activeTab = 'home';
+        }
+      } catch (e) {}
+    }
+
     async function handleLogin(e) {
       e.preventDefault();
       const phone = document.getElementById('loginPhone').value.trim() || '9876543210';
@@ -171,7 +201,7 @@
         try {
           const userSnap = await fbHelpers.getDoc(fbHelpers.doc(db, 'artifacts', appId, 'public', 'data', 'users', phone));
           if (userSnap.exists()) {
-            currentUser = userSnap.data();
+            saveSession(userSnap.data());
             showToast('Welcome back, ' + currentUser.name + '!');
             switchTab('home');
             return;
@@ -180,7 +210,7 @@
           console.error('Login fetch error:', err);
         }
       }
-      currentUser = { name: 'Manoj Kumar', phone, kycVerified: false, pan: '', dob: '' };
+      saveSession({ name: 'Manoj Kumar', phone, kycVerified: false, pan: '', dob: '' });
       showToast('Logged in successfully!');
       switchTab('home');
     }
@@ -191,7 +221,7 @@
       const phone = document.getElementById('regPhone').value.trim() || '9876543210';
       const email = document.getElementById('regEmail').value.trim();
       const city = document.getElementById('regCity').value.trim() || 'Delhi';
-      currentUser = { name, phone, email, city, kycVerified: false, pan: '', dob: '', createdAt: new Date().toISOString() };
+      saveSession({ name, phone, email, city, kycVerified: false, pan: '', dob: '', createdAt: new Date().toISOString() });
       if (db && fbUser && fbHelpers.setDoc) {
         try {
           await fbHelpers.setDoc(fbHelpers.doc(db, 'artifacts', appId, 'public', 'data', 'users', phone), currentUser);
@@ -204,7 +234,7 @@
     }
 
     function handleLogout() {
-      currentUser = null;
+      clearSession();
       isEditingProfile = false;
       const bar = document.getElementById('searchBar');
       if (bar) bar.classList.add('hidden');
@@ -223,6 +253,7 @@
       currentUser.name = document.getElementById('editName').value.trim() || currentUser.name;
       currentUser.city = document.getElementById('editCity').value.trim();
       currentUser.email = document.getElementById('editEmail').value.trim();
+      saveSession(currentUser);
       if (db && fbUser && fbHelpers.setDoc && currentUser.phone) {
         try {
           await fbHelpers.setDoc(fbHelpers.doc(db, 'artifacts', appId, 'public', 'data', 'users', currentUser.phone), currentUser);
@@ -251,6 +282,7 @@
       currentUser.pan = pan;
       currentUser.dob = dob;
       currentUser.kycVerified = true;
+      saveSession(currentUser);
       if (db && fbUser && fbHelpers.setDoc && currentUser.phone) {
         try {
           await fbHelpers.setDoc(fbHelpers.doc(db, 'artifacts', appId, 'public', 'data', 'users', currentUser.phone), currentUser);
@@ -265,133 +297,40 @@
     // --- Loan Actions ---
     let lookupTimeout = null;
 
-    async function lookupBorrowerByPhone() {
-      const phoneInput = document.getElementById('repBorrowerPhone');
-      const nameInput = document.getElementById('repBorrower');
-      const statusEl = document.getElementById('borrowerLookupStatus');
-      if (!phoneInput || !nameInput || !statusEl) return;
-
-      const phone = phoneInput.value.replace(/\D/g, '').trim();
-      if (phone.length < 10) {
-        statusEl.textContent = '';
-        return;
-      }
-
-      statusEl.textContent = 'Searching registered users...';
-      statusEl.className = 'text-[11px] text-slate-500';
-
-      if (db && fbUser && fbHelpers.getDoc) {
+    async function pickFromContacts() {
+      if ('contacts' in navigator && 'ContactsManager' in window) {
         try {
-          const snap = await fbHelpers.getDoc(fbHelpers.doc(db, 'artifacts', appId, 'public', 'data', 'users', phone));
-          if (snap.exists()) {
-            const data = snap.data();
-            nameInput.value = data.name || '';
-            statusEl.textContent = `✓ Found: ${data.name}${data.city ? ' (' + data.city + ')' : ''}`;
-            statusEl.className = 'text-[11px] font-semibold text-emerald-600';
-            return;
+          const contacts = await navigator.contacts.select(['name', 'tel'], { multiple: false });
+          if (contacts && contacts.length > 0) {
+            const c = contacts[0];
+            const tel = (c.tel && c.tel[0] ? c.tel[0] : '').replace(/\D/g, '').slice(-10);
+            const name = (c.name && c.name[0]) ? c.name[0] : '';
+            const phoneInput = document.getElementById('repBorrowerPhone');
+            const nameInput = document.getElementById('repBorrower');
+            if (phoneInput && tel) phoneInput.value = tel;
+            if (nameInput && name) nameInput.value = name;
+            if (tel) lookupBorrowerByPhone();
           }
         } catch (err) {
-          console.error('Borrower lookup error:', err);
+          console.error('Contact picker error:', err);
         }
-      }
-      statusEl.textContent = 'No registered user found. You can enter the name manually.';
-      statusEl.className = 'text-[11px] text-amber-700';
-    }
-
-    function updateLoanFormUI() {
-      const repayType = document.getElementById('repType')?.value || 'One Installment';
-      const interestPayable = document.getElementById('repInterestYes')?.checked ?? false;
-      const feePayable = document.getElementById('repFeeYes')?.checked ?? false;
-
-      const interestFields = document.getElementById('interestFields');
-      const oneInstMethod = document.getElementById('oneInstInterestMethod');
-      const feeFields = document.getElementById('feeFields');
-
-      if (interestFields) interestFields.classList.toggle('hidden', !interestPayable);
-      if (oneInstMethod) oneInstMethod.classList.toggle('hidden', !(interestPayable && repayType === 'One Installment'));
-      if (feeFields) feeFields.classList.toggle('hidden', !feePayable);
-
-      recalcLoanSummary();
-    }
-
-    function recalcLoanSummary() {
-      const amount = Number(document.getElementById('repAmount')?.value) || 0;
-      const tenureMonths = Number(document.getElementById('repTenureMonths')?.value) || 1;
-      const repayType = document.getElementById('repType')?.value || 'One Installment';
-      const interestPayable = document.getElementById('repInterestYes')?.checked ?? false;
-      const interestAdvance = interestPayable && (document.getElementById('repInterestAdvance')?.checked ?? false);
-      const ratePm = interestPayable ? (Number(document.getElementById('repRate')?.value) || 0) : 0;
-      const feePayable = document.getElementById('repFeeYes')?.checked ?? false;
-      const feeRate = feePayable ? (Number(document.getElementById('repFeeRate')?.value) || 0) : 0;
-
-      const feeAmount = Math.round(amount * (feeRate / 100));
-      const monthlyInt = Math.round(amount * (ratePm / 100));
-      const totalInterest = Math.round(amount * (ratePm / 100) * tenureMonths);
-      const advanceInterest = interestAdvance ? monthlyInt : 0;
-      const totalPayable = amount + totalInterest + feeAmount;
-      const remainingInterest = Math.max(0, totalInterest - advanceInterest);
-
-      const sumPrincipal = document.getElementById('sumPrincipal');
-      const sumInterest = document.getElementById('sumInterest');
-      const sumFee = document.getElementById('sumFee');
-      const sumTotal = document.getElementById('sumTotal');
-      const sumBreakdown = document.getElementById('sumBreakdown');
-
-      if (sumPrincipal) sumPrincipal.textContent = formatINR(amount);
-      if (sumInterest) sumInterest.textContent = formatINR(totalInterest);
-      if (sumFee) sumFee.textContent = formatINR(feeAmount);
-      if (sumTotal) sumTotal.textContent = formatINR(totalPayable);
-
-      if (sumBreakdown) {
-        if (amount <= 0) {
-          sumBreakdown.innerHTML = '';
-        } else {
-          const notes = [];
-          const totalAdvanceDeduction = feeAmount + advanceInterest;
-          const netDisbursed = Math.max(0, amount - totalAdvanceDeduction);
-          const repaymentTotal = amount + remainingInterest;
-
-          // 1. Advance Deductions (Processing Fee & First Interest)
-          if (feeAmount > 0) {
-            notes.push(`• Processing Fee of <strong>${formatINR(feeAmount)}</strong> payable in advance.`);
-          }
-          if (advanceInterest > 0) {
-            notes.push(`• First month's interest of <strong>${formatINR(advanceInterest)}</strong> deducted in advance.`);
-          }
-          if (totalAdvanceDeduction > 0) {
-            notes.push(`• Net disbursed amount: <strong>${formatINR(netDisbursed)}</strong>.`);
-          }
-
-          // 2. Repayment-specific breakdown
-          if (repayType === 'EMI') {
-            const emi = Math.round(repaymentTotal / Math.max(1, tenureMonths));
-            notes.push(`• Monthly EMI payments of <strong>${formatINR(emi)}</strong> × ${tenureMonths} month(s).`);
-          } else if (repayType === 'EDI') {
-            const days = Math.max(1, tenureMonths * 30);
-            const edi = Math.round(repaymentTotal / days);
-            notes.push(`• Daily EDI payments of <strong>${formatINR(edi)}</strong> × ${days} day(s).`);
-          } else {
-            const intMethod = document.getElementById('repInterestMethod')?.value || 'With Principal';
-            if (interestPayable && remainingInterest > 0) {
-              if (intMethod === 'Monthly') {
-                notes.push(`• Interest of <strong>${formatINR(monthlyInt)}</strong> payable monthly.`);
-              } else {
-                notes.push(`• Interest of <strong>${formatINR(remainingInterest)}</strong> payable with principal.`);
-              }
-            }
-          }
-
-          // 3. Total Amount Payable in the end
-          notes.push(`• Total amount payable: <strong>${formatINR(repaymentTotal)}</strong>${totalAdvanceDeduction > 0 ? ` (plus ${formatINR(totalAdvanceDeduction)} advance deductions = <strong>${formatINR(totalPayable)}</strong> overall)` : ''}.`);
-
-          sumBreakdown.innerHTML = notes.join('<br/>');
-        }
+      } else {
+        showToast('Contact picker is supported on Android Chrome. Please type the number.');
       }
     }
 
-    function handleReportLoan(e) {
+    async function syncLoanToCloud(loan) {
+      if (db && fbUser && fbHelpers.setDoc) {
+        try {
+          await fbHelpers.setDoc(fbHelpers.doc(db, 'artifacts', appId, 'public', 'data', 'loans', loan.id), loan);
+        } catch (err) {
+          console.error('Loan sync error:', err);
+        }
+      }
+    }
+    async function handleReportLoan(e) {
       e.preventDefault();
-      const borrowerPhone = document.getElementById('repBorrowerPhone')?.value.trim() || '';
+      const borrowerPhone = (document.getElementById('repBorrowerPhone')?.value || '').replace(/\D/g, '').slice(-10);
       const borrower = document.getElementById('repBorrower').value.trim();
       const amount = Number(document.getElementById('repAmount').value);
       const tenureMonths = Number(document.getElementById('repTenureMonths')?.value) || 1;
@@ -411,66 +350,113 @@
       const tenureLabel = `${tenureMonths} Month${tenureMonths > 1 ? 's' : ''}`;
       const rateLabel = interestPayable ? `${ratePm}% p.m.${intMethod ? ' (' + intMethod + ')' : ''}` : '0% p.m.';
       const feeAmount = Math.round(amount * (feeRate / 100));
+      const monthlyInt = Math.round(amount * (ratePm / 100));
       const totalInterest = Math.round(amount * (ratePm / 100) * tenureMonths);
+      const advanceInterest = interestAdvance ? monthlyInt : 0;
       const totalPayable = amount + totalInterest + feeAmount;
+      const lenderPhone = (currentUser?.phone || '').replace(/\D/g, '').slice(-10);
+      const lenderName = currentUser?.name || 'Lender';
 
       const newLoan = {
         id: 'L' + Date.now(),
-        role: 'lender',
-        counterparty: borrower,
-        counterpartyPhone: borrowerPhone,
+        lenderName,
+        lenderPhone,
+        borrowerName: borrower,
+        borrowerPhone,
         amount,
+        tenureMonths,
         tenure: tenureLabel,
         repayType,
+        interestPayable,
+        interestAdvance,
+        ratePm,
+        intMethod,
         rate: rateLabel,
+        feePayable,
+        feeRate,
         processingFee: feeAmount,
+        totalInterest,
+        advanceInterest,
         totalPayable,
-        status: 'paid_awaiting_confirm',
+        status: 'terms_pending',
         score: 100,
+        createdAtMs: Date.now(),
         audit: [
-          { time: 'Just now', actor: (currentUser?.name || 'You') + ' (Lender)', text: `Sent loan of ${formatINR(amount)} (${repayType}, ${tenureLabel}, ${rateLabel}${feeAmount > 0 ? ', Fee: ' + formatINR(feeAmount) : ''}) to ${borrower} for acceptance.` }
+          { time: new Date().toLocaleString('en-IN'), actor: lenderName + ' (Lender)', text: `Sent loan terms of ${formatINR(amount)} (${repayType}, ${tenureLabel}, ${rateLabel}) to ${borrower} for acceptance.` }
         ]
       };
       loans.unshift(newLoan);
+      await syncLoanToCloud(newLoan);
       showToast('Sent to Borrower for acceptance!');
-      sendPhoneNotification('New Loan Sent', `${formatINR(amount)} (${repayType}) sent to ${borrower} for acceptance.`);
       switchTab('home');
     }
 
-    function confirmReceipt(id) {
+    async function acceptTerms(id) {
       const loan = loans.find(l => l.id === id);
       if (!loan) return;
-      loan.status = 'active';
-      loan.audit.push({ time: 'Just now', actor: (currentUser?.name || 'You') + ' (Borrower)', text: 'Confirmed receipt. Terms locked.' });
-      showToast('Receipt confirmed!');
+      loan.status = 'terms_accepted';
+      loan.audit.push({ time: new Date().toLocaleString('en-IN'), actor: (currentUser?.name || 'Borrower') + ' (Borrower)', text: 'Accepted loan terms. Awaiting payment from lender.' });
+      await syncLoanToCloud(loan);
+      showToast('Terms accepted! Lender notified to make payment.');
       render();
     }
 
-    function requestCorrection(id) {
+    async function confirmPaymentSent(id) {
+      const loan = loans.find(l => l.id === id);
+      if (!loan) return;
+      loan.status = 'payment_sent';
+      loan.audit.push({ time: new Date().toLocaleString('en-IN'), actor: (currentUser?.name || 'Lender') + ' (Lender)', text: 'Confirmed payment has been sent to borrower.' });
+      await syncLoanToCloud(loan);
+      showToast('Payment confirmed! Borrower notified to confirm receipt.');
+      render();
+    }
+
+    async function confirmReceipt(id) {
+      const loan = loans.find(l => l.id === id);
+      if (!loan) return;
+      loan.status = 'active';
+      loan.audit.push({ time: new Date().toLocaleString('en-IN'), actor: (currentUser?.name || 'Borrower') + ' (Borrower)', text: 'Confirmed receipt of loan amount. Loan is now active.' });
+      await syncLoanToCloud(loan);
+      showToast('Receipt confirmed! Loan is now active.');
+      render();
+    }
+
+    async function requestCorrection(id) {
       const loan = loans.find(l => l.id === id);
       if (!loan) return;
       loan.status = 'revision_requested';
-      loan.audit.push({ time: 'Just now', actor: (currentUser?.name || 'You') + ' (Borrower)', text: 'Requested correction in loan terms.' });
+      loan.audit.push({ time: new Date().toLocaleString('en-IN'), actor: (currentUser?.name || 'Borrower') + ' (Borrower)', text: 'Requested correction in loan terms.' });
+      await syncLoanToCloud(loan);
       showToast('Correction requested.');
       render();
     }
 
-    function markClosed(id) {
+    async function markClosed(id) {
       const loan = loans.find(l => l.id === id);
       if (!loan) return;
       loan.status = 'closed';
-      loan.audit.push({ time: 'Just now', actor: (currentUser?.name || 'You') + ' (Lender)', text: 'Marked loan fully repaid & closed.' });
+      loan.audit.push({ time: new Date().toLocaleString('en-IN'), actor: (currentUser?.name || 'Lender') + ' (Lender)', text: 'Marked loan fully repaid & closed.' });
+      await syncLoanToCloud(loan);
       showToast('Loan closed & added to Credit Rating!');
       render();
     }
 
+    function getLoanRole(l) {
+      const myPhone = (currentUser?.phone || '').replace(/\D/g, '');
+      if (l.borrowerPhone && l.borrowerPhone === myPhone) return 'borrower';
+      if (l.lenderPhone && l.lenderPhone === myPhone) return 'lender';
+      return l.role || 'lender';
+    }
+
     function renderLoanCard(l) {
       const meta = STATUS_META[l.status] || STATUS_META.active;
+      const role = getLoanRole(l);
+      const displayName = role === 'borrower' ? (l.lenderName || l.counterparty || 'Lender') : (l.borrowerName || l.counterparty || 'Borrower');
       return `
         <div onclick="switchTab('detail', '${l.id}')" class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm cursor-pointer hover:border-sky-300 transition">
           <div class="flex items-center justify-between">
-            <span class="font-bold text-sm text-slate-900">${l.counterparty}</span>
-            <span class="font-extrabold text-sm ${l.role === 'borrower' ? 'text-emerald-600' : 'text-sky-600'}">${formatINR(l.amount)}</span>
+            <span class="font-bold text-sm text-slate-900">${displayName}</span>
+            <span class="font-extrabold text-sm ${role === 'borrower' ? 'text-emerald-600' : 'text-sky-600'}">${formatINR(l.amount)}</span>
           </div>
           <div class="flex items-center justify-between mt-2">
             <span class="text-[10px] font-bold px-2 py-0.5 rounded-full border ${meta.cls}">${meta.label}</span>
@@ -539,14 +525,14 @@
 
       // HOME
       if (activeTab === 'home') {
-        const borrowed = loans.filter(l => l.role === 'borrower' && (!q || l.counterparty.toLowerCase().includes(q)));
-        const lent = loans.filter(l => l.role === 'lender' && (!q || l.counterparty.toLowerCase().includes(q)));
-
-        const borrowedCurrent = borrowed.filter(l => l.status !== 'closed');
-        const borrowedPast = borrowed.filter(l => l.status === 'closed');
-        const lentCurrent = lent.filter(l => l.status !== 'closed');
-        const lentPast = lent.filter(l => l.status === 'closed');
-
+        const borrowed = loans.filter(l => {
+          const name = (l.lenderName || l.counterparty || '').toLowerCase();
+          return getLoanRole(l) === 'borrower' && (!q || name.includes(q));
+        });
+        const lent = loans.filter(l => {
+          const name = (l.borrowerName || l.counterparty || '').toLowerCase();
+          return getLoanRole(l) === 'lender' && (!q || name.includes(q));
+        });
         const totalBorrowed = borrowed.reduce((s, l) => s + l.amount, 0);
         const totalLent = lent.reduce((s, l) => s + l.amount, 0);
 
@@ -624,8 +610,9 @@
 
             <!-- Borrower Search by Mobile Number -->
             <div class="space-y-2">
-              <div class="relative">
-                <input id="repBorrowerPhone" type="tel" maxlength="10" oninput="clearTimeout(lookupTimeout); lookupTimeout = setTimeout(lookupBorrowerByPhone, 300);" placeholder="Search Borrower by Mobile Number" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+              <div class="flex gap-2">
+                <input id="repBorrowerPhone" type="tel" maxlength="10" oninput="clearTimeout(lookupTimeout); lookupTimeout = setTimeout(lookupBorrowerByPhone, 300);" placeholder="Search Borrower by Mobile Number" class="flex-1 px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+                <button type="button" onclick="pickFromContacts()" class="px-3 py-2.5 rounded-xl bg-slate-100 border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-200 transition shrink-0">Contacts</button>
               </div>
               <div id="borrowerLookupStatus" class="text-[11px] min-h-[16px]"></div>
               <input id="repBorrower" type="text" required placeholder="Borrower Name" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
@@ -640,127 +627,94 @@
               <div>
                 <label class="block text-[11px] font-bold text-slate-600 mb-1">Tenure (Months)</label>
                 <input id="repTenureMonths" type="number" required min="1" value="3" oninput="recalcLoanSummary()" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
-              </div>
-            </div>
-
-            <!-- Repayment Option -->
-            <div>
-              <label class="block text-[11px] font-bold text-slate-600 mb-1">Repayment Option</label>
-              <select id="repType" onchange="updateLoanFormUI()" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:ring-2 focus:ring-sky-500">
-                <option value="One Installment">One Installment</option>
-                <option value="EMI">EMI (Monthly)</option>
-                <option value="EDI">EDI (Daily)</option>
-              </select>
-            </div>
-
-            <!-- Interest Payable -->
-            <div class="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-2.5">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-bold text-slate-800">Is interest payable?</span>
-                <label class="inline-flex items-center gap-1.5 text-xs font-bold text-sky-700 cursor-pointer">
-                  <input id="repInterestYes" type="checkbox" onchange="updateLoanFormUI()" class="w-4 h-4 accent-sky-600" />
-                  Yes
-                </label>
-              </div>
-              <div id="interestFields" class="hidden space-y-2.5 pt-1">
-                <div>
-                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Rate of Interest (% per month)</label>
-                  <input id="repRate" type="number" step="0.1" min="0" value="2" oninput="recalcLoanSummary()" placeholder="e.g., 2" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:ring-2 focus:ring-sky-500" />
-                </div>
-                <div class="flex items-center justify-between bg-white px-3 py-2 rounded-xl border border-slate-200">
-                  <span class="text-[11px] font-semibold text-slate-700">Is interest payable in advance?</span>
-                  <label class="inline-flex items-center gap-1.5 text-xs font-bold text-sky-700 cursor-pointer">
-                    <input id="repInterestAdvance" type="checkbox" onchange="recalcLoanSummary()" class="w-4 h-4 accent-sky-600" />
-                    Yes
-                  </label>
-                </div>
-                <div id="oneInstInterestMethod" class="hidden">
-                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Payment Method of Interest</label>
-                  <select id="repInterestMethod" onchange="recalcLoanSummary()" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:ring-2 focus:ring-sky-500">
-                    <option value="With Principal">With Principal</option>
-                    <option value="Monthly">Monthly</option>
-                  </select>
-                </div>
-              </div>
-            </div>
-
-            <!-- Processing Fee -->
-            <div class="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-2.5">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-bold text-slate-800">Is processing fee payable?</span>
-                <label class="inline-flex items-center gap-1.5 text-xs font-bold text-sky-700 cursor-pointer">
-                  <input id="repFeeYes" type="checkbox" onchange="updateLoanFormUI()" class="w-4 h-4 accent-sky-600" />
-                  Yes
-                </label>
-              </div>
-              <div id="feeFields" class="hidden pt-1">
-                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Processing Fee Rate (%)</label>
-                <input id="repFeeRate" type="number" step="0.1" min="0" value="1" oninput="recalcLoanSummary()" placeholder="e.g., 1" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:ring-2 focus:ring-sky-500" />
-              </div>
-            </div>
-
-            <!-- Live Calculation Card -->
-            <div class="rounded-2xl p-3.5 bg-gradient-to-br from-emerald-50 to-sky-50 border border-emerald-200 space-y-1.5">
-              <div class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700">Live Calculation</div>
-              <div class="flex justify-between text-xs text-slate-600">
-                <span>Principal</span>
-                <span id="sumPrincipal" class="font-bold text-slate-900">₹0</span>
-              </div>
-              <div class="flex justify-between text-xs text-slate-600">
-                <span>Total Interest</span>
-                <span id="sumInterest" class="font-bold text-slate-900">₹0</span>
-              </div>
-              <div class="flex justify-between text-xs text-slate-600">
-                <span>Processing Fee</span>
-                <span id="sumFee" class="font-bold text-slate-900">₹0</span>
-              </div>
-              <div class="flex justify-between items-center pt-2 border-t border-emerald-200/80">
-                <span class="text-xs font-extrabold text-slate-800">Amount Payable</span>
-                <span id="sumTotal" class="text-lg font-black text-emerald-700">₹0</span>
-              </div>
-              <div id="sumBreakdown" class="text-[11px] font-semibold text-sky-700 pt-0.5"></div>
-            </div>
-
-            <button type="submit" class="w-full py-3 rounded-xl bg-sky-600 text-white font-bold text-sm hover:bg-sky-700 transition shadow-sm">
-              Send to Borrower (for Acceptance)
-            </button>
-          </form>
-        `;
-        return;
-      }
-
-      // LOAN DETAIL & AUDIT TRAIL
+      // LOAN DETAIL & AUDIT TRAIL (Mirrors Report Loan Form Layout)
       if (activeTab === 'detail') {
         const loan = loans.find(l => l.id === selectedLoanId);
         if (!loan) { switchTab('home'); return; }
         const meta = STATUS_META[loan.status] || STATUS_META.active;
+        const role = getLoanRole(loan);
         el.innerHTML = `
           <div class="space-y-4">
             <button onclick="switchTab('home')" class="text-xs font-bold text-sky-600">← Back to Dashboard</button>
-            <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-2">
-              <div class="flex justify-between items-center">
-                <span class="font-extrabold text-base text-slate-900">${loan.counterparty}</span>
-                <span class="font-black text-lg text-emerald-600">${formatINR(loan.amount)}</span>
+
+            <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3">
+              <div class="flex items-center justify-between">
+                <h2 class="text-base font-extrabold text-sky-700">Loan Details</h2>
+                <span class="text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${meta.cls}">${meta.label}</span>
               </div>
-              <span class="inline-block text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${meta.cls}">${meta.label}</span>
-              <div class="text-xs text-slate-500 pt-1">Tenure: <strong>${loan.tenure}</strong> • Interest: <strong>${loan.rate}</strong></div>
+
+              <div class="grid grid-cols-2 gap-2.5 text-xs">
+                <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+                  <div class="text-[10px] text-slate-500 font-bold uppercase">Borrower</div>
+                  <div class="font-bold text-slate-900 mt-0.5">${loan.borrowerName || loan.counterparty}</div>
+                  ${loan.borrowerPhone ? `<div class="text-[10px] text-slate-500">${loan.borrowerPhone}</div>` : ''}
+                </div>
+                <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+                  <div class="text-[10px] text-slate-500 font-bold uppercase">Lender</div>
+                  <div class="font-bold text-slate-900 mt-0.5">${loan.lenderName || '—'}</div>
+                  ${loan.lenderPhone ? `<div class="text-[10px] text-slate-500">${loan.lenderPhone}</div>` : ''}
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2.5 text-xs">
+                <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+                  <div class="text-[10px] text-slate-500 font-bold uppercase">Amount (INR)</div>
+                  <div class="font-extrabold text-sm text-emerald-700 mt-0.5">${formatINR(loan.amount)}</div>
+                </div>
+                <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+                  <div class="text-[10px] text-slate-500 font-bold uppercase">Tenure</div>
+                  <div class="font-bold text-slate-900 mt-0.5">${loan.tenure}</div>
+                </div>
+              </div>
+
+              <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200 text-xs flex justify-between">
+                <span class="text-slate-500 font-semibold">Repayment Option</span>
+                <span class="font-bold text-slate-900">${loan.repayType || 'One Installment'}</span>
+              </div>
+
+              <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200 text-xs space-y-1">
+                <div class="flex justify-between">
+                  <span class="text-slate-500 font-semibold">Interest Rate</span>
+                  <span class="font-bold text-slate-900">${loan.rate || '0% p.m.'}</span>
+                </div>
+                ${loan.interestAdvance ? `<div class="text-[10px] text-sky-700 font-semibold">• First month's interest deducted in advance (${formatINR(loan.advanceInterest)})</div>` : ''}
+                <div class="flex justify-between">
+                  <span class="text-slate-500 font-semibold">Processing Fee</span>
+                  <span class="font-bold text-slate-900">${formatINR(loan.processingFee || 0)}</span>
+                </div>
+              </div>
+
+              <div class="rounded-2xl p-3 bg-gradient-to-br from-emerald-50 to-sky-50 border border-emerald-200 flex justify-between items-center">
+                <span class="text-xs font-extrabold text-slate-800">Total Amount Payable</span>
+                <span class="text-lg font-black text-emerald-700">${formatINR(loan.totalPayable || loan.amount)}</span>
+              </div>
             </div>
 
-            ${loan.status === 'paid_awaiting_confirm' && loan.role === 'borrower' ? `
+            <!-- Action Buttons based on Role & Step -->
+            ${loan.status === 'terms_pending' && role === 'borrower' ? `
               <div class="grid grid-cols-2 gap-2.5">
-                <button onclick="confirmReceipt('${loan.id}')" class="py-3 rounded-xl bg-emerald-600 text-white font-bold text-xs shadow-sm">Confirm Receipt</button>
+                <button onclick="acceptTerms('${loan.id}')" class="py-3 rounded-xl bg-emerald-600 text-white font-bold text-xs shadow-sm">Accept Terms</button>
                 <button onclick="requestCorrection('${loan.id}')" class="py-3 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 font-bold text-xs">Request Correction</button>
               </div>
             ` : ''}
 
-            ${loan.status === 'active' && loan.role === 'lender' ? `
+            ${loan.status === 'terms_accepted' && role === 'lender' ? `
+              <button onclick="confirmPaymentSent('${loan.id}')" class="w-full py-3 rounded-xl bg-sky-600 text-white font-bold text-xs shadow-sm">Confirm Payment Sent</button>
+            ` : ''}
+
+            ${loan.status === 'payment_sent' && role === 'borrower' ? `
+              <button onclick="confirmReceipt('${loan.id}')" class="w-full py-3 rounded-xl bg-emerald-600 text-white font-bold text-xs shadow-sm">Confirm Receipt of Payment</button>
+            ` : ''}
+
+            ${loan.status === 'active' && role === 'lender' ? `
               <button onclick="markClosed('${loan.id}')" class="w-full py-3 rounded-xl bg-slate-900 text-white font-bold text-xs shadow-sm">Mark Repaid &amp; Close Loan</button>
             ` : ''}
 
+            <!-- Audit Trail inside Loan Card -->
             <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
               <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-500 mb-3">Audit Trail</h3>
               <div class="space-y-3 border-l-2 border-slate-200 pl-3">
-                ${loan.audit.map(a => `
+                ${(loan.audit || []).map(a => `
                   <div>
                     <div class="text-[11px] font-bold text-slate-900">${a.actor}</div>
                     <div class="text-xs text-slate-600">${a.text}</div>
@@ -769,6 +723,39 @@
                 `).join('')}
               </div>
             </div>
+          </div>
+        `;
+        return;
+      }
+
+      // ALERTS (Only actionable alerts for YOU — no Audit Trail here)
+      if (activeTab === 'alerts') {
+        const myPhone = (currentUser?.phone || '').replace(/\D/g, '');
+        const pending = loans.filter(l => {
+          const isBorrower = (l.borrowerPhone || '').replace(/\D/g, '') === myPhone;
+          const isLender = (l.lenderPhone || '').replace(/\D/g, '') === myPhone;
+          if (isBorrower && (l.status === 'terms_pending' || l.status === 'payment_sent')) return true;
+          if (isLender && (l.status === 'terms_accepted' || l.status === 'revision_requested')) return true;
+          return false;
+        });
+        el.innerHTML = `
+          <div class="space-y-3">
+            <h2 class="text-base font-extrabold text-slate-900">Alerts</h2>
+            ${pending.length ? pending.map(l => {
+              const role = getLoanRole(l);
+              const title = role === 'borrower'
+                ? (l.status === 'terms_pending' ? `Review & Accept Terms from ${l.lenderName}` : `Confirm Payment Receipt from ${l.lenderName}`)
+                : (l.status === 'terms_accepted' ? `Terms Accepted by ${l.borrowerName} — Pay Now` : `Correction Requested by ${l.borrowerName}`);
+              return `
+                <div onclick="switchTab('detail', '${l.id}')" class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm cursor-pointer hover:border-sky-300 transition">
+                  <div class="text-xs font-extrabold text-slate-900">${title}</div>
+                  <div class="flex items-center justify-between mt-1.5">
+                    <span class="text-[11px] text-slate-500">${l.tenure} • ${l.repayType || 'One Installment'}</span>
+                    <span class="font-extrabold text-sm text-sky-600">${formatINR(l.amount)}</span>
+                  </div>
+                </div>
+              `;
+            }).join('') : '<div class="bg-white rounded-2xl p-6 text-center text-xs text-slate-400 border border-slate-200">No pending alerts right now.</div>'}
           </div>
         `;
         return;
@@ -908,6 +895,7 @@
     }
 
     // Boot
+    loadSession();
     updateNavStyles();
     render();
   </script>
@@ -915,8 +903,7 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-    import { getFirestore, doc, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-
+    import { getFirestore, doc, setDoc, getDoc, collection, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
     const firebaseConfig = typeof __firebase_config !== 'undefined'
       ? JSON.parse(__firebase_config)
       : {
@@ -933,10 +920,24 @@
     window.db = getFirestore(app);
     db = window.db;
     appId = typeof __app_id !== 'undefined' ? __app_id : 'rubil-71b09';
-    fbHelpers = { doc, setDoc, getDoc };
+    fbHelpers = { doc, setDoc, getDoc, collection, onSnapshot };
 
     onAuthStateChanged(auth, (user) => {
       fbUser = user;
+      if (user && !unsubLoans) {
+        unsubLoans = onSnapshot(
+          collection(db, 'artifacts', appId, 'public', 'data', 'loans'),
+          (snap) => {
+            const list = [];
+            snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
+            list.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+            loans = list;
+            updateNavStyles();
+            render();
+          },
+          (err) => console.error('Loans sync error:', err)
+        );
+      }
     });
 
     (async () => {
