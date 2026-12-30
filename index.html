@@ -64,10 +64,10 @@
 
   <script>
     // --- App State ---
-    let activeTab = 'welcome'; // First screen for new users
+    let activeTab = 'welcome';
     let selectedLoanId = null;
-    let currentUser = null; // null = logged out
-    let authMode = 'login'; // 'login' | 'register'
+    let currentUser = null;
+    let authMode = 'login';
     let fbUser = null;
     let db = null;
     let appId = 'rubil-71b09';
@@ -84,6 +84,18 @@
       active: { label: 'Active / Confirmed', cls: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
       closed: { label: 'Closed & Repaid', cls: 'bg-slate-200 text-slate-700 border-slate-300' }
     };
+
+    function getStatusMeta(loan) {
+      const base = STATUS_META[loan.status] || STATUS_META.active;
+      if (loan.status === 'terms_pending') {
+        const borrowerName = loan.borrowerName || loan.counterparty || '';
+        return {
+          cls: base.cls,
+          label: borrowerName ? `Terms Sent — Awaiting Acceptance from ${borrowerName}` : base.label
+        };
+      }
+      return base;
+    }
 
     function formatINR(num) {
       return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Number(num) || 0);
@@ -433,15 +445,15 @@
       const overallTotal = getOverallTotalPayable(loan);
       const notesHtml = buildLoanNotes(loan).map(n => `<div>${n}</div>`).join('');
       return `
-        <div class="rounded-xl p-3 bg-gradient-to-br from-emerald-50 to-sky-50 border border-emerald-200 space-y-1 mt-2.5">
-          <div class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">Live Calculation</div>
-          <div class="flex justify-between text-[11px] text-slate-600"><span>Principal</span><span class="font-bold text-slate-900">${formatINR(loan.amount)}</span></div>
-          <div class="flex justify-between text-[11px] text-slate-600"><span>Total Interest</span><span class="font-bold text-slate-900">${formatINR(loan.totalInterest || 0)}</span></div>
-          <div class="flex justify-between text-[11px] text-slate-600"><span>Processing Fee</span><span class="font-bold text-slate-900">${formatINR(loan.processingFee || 0)}</span></div>
-          <div class="flex justify-between text-xs font-extrabold text-slate-900 pt-1.5 border-t border-emerald-200/70">
-            <span>Total Payable</span><span class="text-emerald-700">${formatINR(overallTotal)}</span>
+        <div class="rounded-2xl p-3.5 bg-gradient-to-br from-emerald-50 to-sky-50 border border-emerald-200 space-y-1.5">
+          <div class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700">Live Calculation</div>
+          <div class="flex justify-between text-xs text-slate-600"><span>Principal</span><span class="font-bold text-slate-900">${formatINR(loan.amount)}</span></div>
+          <div class="flex justify-between text-xs text-slate-600"><span>Total Interest</span><span class="font-bold text-slate-900">${formatINR(loan.totalInterest || 0)}</span></div>
+          <div class="flex justify-between text-xs text-slate-600"><span>Processing Fee</span><span class="font-bold text-slate-900">${formatINR(loan.processingFee || 0)}</span></div>
+          <div class="flex justify-between text-sm font-extrabold text-slate-900 pt-2 border-t border-emerald-200/70">
+            <span>Total Payable</span><span class="text-emerald-700 text-base">${formatINR(overallTotal)}</span>
           </div>
-          <div class="text-[10px] text-sky-800 space-y-0.5 pt-1">${notesHtml}</div>
+          <div class="text-[11px] text-sky-800 space-y-1 pt-1">${notesHtml}</div>
         </div>
       `;
     }
@@ -633,7 +645,7 @@
 
     // Compact card on Homepage — tap to open full Loan Details view
     function renderLoanCard(l) {
-      const meta = STATUS_META[l.status] || STATUS_META.active;
+      const meta = getStatusMeta(l);
       const role = getLoanRole(l);
       const otherName = role === 'borrower' ? (l.lenderName || 'Lender') : (l.borrowerName || l.counterparty || 'Borrower');
       return `
@@ -890,50 +902,88 @@
         return;
       }
 
-      // LOAN DETAIL & ACTIVITY LOG (Mirrors Report Loan Form Layout)
+      // LOAN DETAIL & ACTIVITY LOG (Exact Read-Only Mirror of Full Report Loan Form)
       if (activeTab === 'detail') {
         const loan = loans.find(l => l.id === selectedLoanId);
         if (!loan) { switchTab('home'); return; }
-        const meta = STATUS_META[loan.status] || STATUS_META.active;
+        const meta = getStatusMeta(loan);
         const role = getLoanRole(loan);
+        const isOneInst = (loan.repayType || 'One Installment') === 'One Installment';
         el.innerHTML = `
           <div class="space-y-4">
             <button onclick="switchTab('home')" class="text-xs font-bold text-sky-600">← Back to Dashboard</button>
 
-            <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3">
+            <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3.5">
               <div class="flex items-center justify-end">
                 <span class="text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${meta.cls}">${meta.label}</span>
               </div>
 
-              <div class="grid grid-cols-2 gap-2.5 text-xs">
-                <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
-                  <div class="text-[10px] text-slate-500 font-bold uppercase">Borrower</div>
-                  <div class="font-bold text-slate-900 mt-0.5">${loan.borrowerName || loan.counterparty}</div>
-                  ${loan.borrowerPhone ? `<div class="text-[10px] text-slate-500">${loan.borrowerPhone}</div>` : ''}
+              <!-- Borrower & Lender -->
+              <div class="space-y-2">
+                <div class="text-[11px] font-bold text-slate-600">Borrower</div>
+                <div class="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-900 font-semibold">
+                  ${loan.borrowerName || loan.counterparty || '—'}${loan.borrowerPhone ? ` <span class="text-xs font-normal text-slate-500">(${loan.borrowerPhone})</span>` : ''}
                 </div>
-                <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
-                  <div class="text-[10px] text-slate-500 font-bold uppercase">Lender</div>
-                  <div class="font-bold text-slate-900 mt-0.5">${loan.lenderName || '—'}</div>
-                  ${loan.lenderPhone ? `<div class="text-[10px] text-slate-500">${loan.lenderPhone}</div>` : ''}
-                </div>
-              </div>
-
-              <div class="grid grid-cols-2 gap-2.5 text-xs">
-                <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
-                  <div class="text-[10px] text-slate-500 font-bold uppercase">Amount (INR)</div>
-                  <div class="font-extrabold text-sm text-emerald-700 mt-0.5">${formatINR(loan.amount)}</div>
-                </div>
-                <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
-                  <div class="text-[10px] text-slate-500 font-bold uppercase">Tenure</div>
-                  <div class="font-bold text-slate-900 mt-0.5">${loan.tenure}</div>
+                <div class="text-[11px] font-bold text-slate-600 pt-1">Lender</div>
+                <div class="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-900 font-semibold">
+                  ${loan.lenderName || '—'}${loan.lenderPhone ? ` <span class="text-xs font-normal text-slate-500">(${loan.lenderPhone})</span>` : ''}
                 </div>
               </div>
 
-              <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200 text-xs flex justify-between">
-                <span class="text-slate-500 font-semibold">Repayment Option</span>
-                <span class="font-bold text-slate-900">${loan.repayType || 'One Installment'}</span>
+              <!-- Principal & Tenure -->
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <div class="text-[11px] font-bold text-slate-600 mb-1">Amount (INR)</div>
+                  <div class="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm font-extrabold text-emerald-700">${formatINR(loan.amount)}</div>
+                </div>
+                <div>
+                  <div class="text-[11px] font-bold text-slate-600 mb-1">Tenure (Months)</div>
+                  <div class="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm font-bold text-slate-900">${loan.tenure || `${loan.tenureMonths || 1} Months`}</div>
+                </div>
               </div>
 
+              <!-- Repayment Option -->
+              <div>
+                <div class="text-[11px] font-bold text-slate-600 mb-1">Repayment Option</div>
+                <div class="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm font-semibold text-slate-900">${loan.repayType || 'One Installment'}</div>
+              </div>
+
+              <!-- Interest Section -->
+              <div class="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-2">
+                <div class="flex items-center justify-between text-xs font-bold text-slate-800">
+                  <span>Is interest payable?</span>
+                  <span class="${loan.interestPayable ? 'text-sky-600' : 'text-slate-500'}">${loan.interestPayable ? '✓ Yes' : 'No'}</span>
+                </div>
+                ${loan.interestPayable ? `
+                  <div class="space-y-2 pt-1 text-xs">
+                    <div class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold text-slate-900">Rate: ${loan.ratePm || 0}% p.m.</div>
+                    ${isOneInst ? `
+                      <div class="flex items-center justify-between px-1 text-slate-700">
+                        <span>Interest payable in advance?</span>
+                        <span class="font-bold">${loan.interestAdvance ? 'Yes' : 'No'}</span>
+                      </div>
+                      <div class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-slate-800">
+                        <span class="text-slate-500">Payment Method:</span> <strong>${loan.intMethod || 'With Principal'}</strong>
+                      </div>
+                    ` : ''}
+                  </div>
+                ` : ''}
+              </div>
+
+              <!-- Processing Fee Section -->
+              <div class="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-2">
+                <div class="flex items-center justify-between text-xs font-bold text-slate-800">
+                  <span>Is processing fee payable?</span>
+                  <span class="${loan.feePayable ? 'text-sky-600' : 'text-slate-500'}">${loan.feePayable ? '✓ Yes' : 'No'}</span>
+                </div>
+                ${loan.feePayable ? `
+                  <div class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-900">
+                    Processing Fee Rate: ${loan.feeRate || 0}% (${formatINR(loan.processingFee || 0)})
+                  </div>
+                ` : ''}
+              </div>
+
+              <!-- Live Calculation Box -->
               ${renderLiveCalcBlock(loan)}
             </div>
 
@@ -975,7 +1025,7 @@
         return;
       }
 
-      // ALERTS (Full Loan Report Details in each Alert)
+      // ALERTS
       if (activeTab === 'alerts') {
         const myPhone = (currentUser?.phone || '').replace(/\D/g, '').slice(-10);
         const pending = loans.filter(l => {
@@ -1012,7 +1062,7 @@
         return;
       }
 
-      // PROFILE (Login / Register OR Logged-In View)
+      // PROFILE
       if (activeTab === 'profile') {
         if (!currentUser) {
           el.innerHTML = `
@@ -1048,7 +1098,6 @@
               `}
             </div>
 
-            <!-- Compact Trust & How-It-Works Section Below Form -->
             <div class="mt-4 space-y-2.5">
               <div class="bg-white/80 rounded-2xl p-3.5 border border-slate-200">
                 <div class="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mb-2">How Rubil Works</div>
@@ -1142,7 +1191,7 @@
 
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-    import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
     import { getFirestore, doc, setDoc, getDoc, collection, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
     const firebaseConfig = typeof __firebase_config !== 'undefined'
       ? JSON.parse(__firebase_config)
@@ -1182,11 +1231,7 @@
 
     (async () => {
       try {
-        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-          await signInAnonymously(auth);
-        } else {
-          await signInAnonymously(auth);
-        }
+        await signInAnonymously(auth);
       } catch (err) {
         console.error('Firebase auth error:', err);
       }
