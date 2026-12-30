@@ -412,6 +412,24 @@
       return notes;
     }
 
+    function renderLiveCalcBlock(loan) {
+      const payableInEnd = getPayableInEnd(loan);
+      const isOneInst = (loan.repayType || 'One Installment') === 'One Installment';
+      const notesHtml = buildLoanNotes(loan).map(n => `<div>${n}</div>`).join('');
+      return `
+        <div class="rounded-xl p-3 bg-gradient-to-br from-emerald-50 to-sky-50 border border-emerald-200 space-y-1 mt-2.5">
+          <div class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">Live Calculation</div>
+          <div class="flex justify-between text-[11px] text-slate-600"><span>Principal</span><span class="font-bold text-slate-900">${formatINR(loan.amount)}</span></div>
+          <div class="flex justify-between text-[11px] text-slate-600"><span>Total Interest</span><span class="font-bold text-slate-900">${formatINR(loan.totalInterest || 0)}</span></div>
+          <div class="flex justify-between text-[11px] text-slate-600"><span>Processing Fee</span><span class="font-bold text-slate-900">${formatINR(loan.processingFee || 0)}</span></div>
+          <div class="flex justify-between text-xs font-extrabold text-slate-900 pt-1.5 border-t border-emerald-200/70">
+            <span>${isOneInst ? 'Total Payable in the End' : 'Amount Payable'}</span><span class="text-emerald-700">${formatINR(payableInEnd)}</span>
+          </div>
+          <div class="text-[10px] text-sky-800 space-y-0.5 pt-1">${notesHtml}</div>
+        </div>
+      `;
+    }
+
     function recalcLoanSummary() {
       const amount = Number(document.getElementById('repAmount')?.value) || 0;
       const tenureMonths = Number(document.getElementById('repTenureMonths')?.value) || 1;
@@ -437,7 +455,6 @@
       const totalInterest = Math.round(amount * (ratePm / 100) * tenureMonths);
       const feeAmount = Math.round(amount * (feeRate / 100));
       const advanceInterest = interestAdvance ? monthlyInt : 0;
-      const netDisbursed = Math.max(0, amount - feeAmount - advanceInterest);
       const payableInEnd = getPayableInEnd({
         amount, tenureMonths, repayType, interestPayable: interestYes,
         interestAdvance, ratePm, intMethod, processingFee: feeAmount,
@@ -611,8 +628,9 @@
           </div>
           <div class="flex items-center justify-between mt-2">
             <span class="text-[10px] font-bold px-2 py-0.5 rounded-full border ${meta.cls}">${meta.label}</span>
-            <span class="text-[11px] text-slate-500">${l.tenure} • ${l.rate}</span>
+            <span class="text-[11px] text-slate-500">${l.tenure} • ${l.repayType || 'One Installment'}</span>
           </div>
+          ${renderLiveCalcBlock(l)}
         </div>
       `;
     }
@@ -860,9 +878,6 @@
         if (!loan) { switchTab('home'); return; }
         const meta = STATUS_META[loan.status] || STATUS_META.active;
         const role = getLoanRole(loan);
-        const payableInEnd = getPayableInEnd(loan);
-        const isOneInst = (loan.repayType || 'One Installment') === 'One Installment';
-        const notesHtml = buildLoanNotes(loan).map(n => `<div>${n}</div>`).join('');
         el.innerHTML = `
           <div class="space-y-4">
             <button onclick="switchTab('home')" class="text-xs font-bold text-sky-600">← Back to Dashboard</button>
@@ -902,17 +917,7 @@
                 <span class="font-bold text-slate-900">${loan.repayType || 'One Installment'}</span>
               </div>
 
-              <!-- Live Calculation & Notes Box (Same for Lender & Borrower) -->
-              <div class="rounded-2xl p-3.5 bg-gradient-to-br from-emerald-50 to-sky-50 border border-emerald-200 space-y-1.5">
-                <div class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700">Live Calculation</div>
-                <div class="flex justify-between text-xs text-slate-600"><span>Principal</span><span class="font-bold text-slate-900">${formatINR(loan.amount)}</span></div>
-                <div class="flex justify-between text-xs text-slate-600"><span>Total Interest</span><span class="font-bold text-slate-900">${formatINR(loan.totalInterest || 0)}</span></div>
-                <div class="flex justify-between text-xs text-slate-600"><span>Processing Fee</span><span class="font-bold text-slate-900">${formatINR(loan.processingFee || 0)}</span></div>
-                <div class="flex justify-between text-sm font-extrabold text-slate-900 pt-2 border-t border-emerald-200/70">
-                  <span>${isOneInst ? 'Total Payable in the End' : 'Amount Payable'}</span><span class="text-emerald-700 text-base">${formatINR(payableInEnd)}</span>
-                </div>
-                <div class="text-[11px] text-sky-800 space-y-1 pt-1">${notesHtml}</div>
-              </div>
+              ${renderLiveCalcBlock(loan)}
             </div>
 
             <!-- Action Buttons based on Role & Step -->
@@ -953,7 +958,7 @@
         return;
       }
 
-      // ALERTS (Only actionable alerts for YOU — no Activity Log here)
+      // ALERTS (Full Loan Report Details in each Alert)
       if (activeTab === 'alerts') {
         const myPhone = (currentUser?.phone || '').replace(/\D/g, '').slice(-10);
         const pending = loans.filter(l => {
@@ -972,12 +977,16 @@
                 ? (l.status === 'terms_pending' ? `Review & Accept Terms from ${l.lenderName}` : `Confirm Payment Receipt from ${l.lenderName}`)
                 : (l.status === 'terms_accepted' ? `Terms Accepted by ${l.borrowerName} — Pay Now` : `Correction Requested by ${l.borrowerName}`);
               return `
-                <div onclick="switchTab('detail', '${l.id}')" class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm cursor-pointer hover:border-sky-300 transition">
-                  <div class="text-xs font-extrabold text-slate-900">${title}</div>
-                  <div class="flex items-center justify-between mt-1.5">
-                    <span class="text-[11px] text-slate-500">${l.tenure} • ${l.repayType || 'One Installment'}</span>
-                    <span class="font-extrabold text-sm text-sky-600">${formatINR(l.amount)}</span>
+                <div onclick="switchTab('detail', '${l.id}')" class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm cursor-pointer hover:border-sky-300 transition space-y-2">
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="text-xs font-extrabold text-slate-900">${title}</div>
+                    <span class="font-extrabold text-sm text-sky-600 shrink-0">${formatINR(l.amount)}</span>
                   </div>
+                  <div class="flex items-center justify-between text-[11px] text-slate-500">
+                    <span>Tenure: <strong>${l.tenure}</strong></span>
+                    <span>${l.repayType || 'One Installment'}</span>
+                  </div>
+                  ${renderLiveCalcBlock(l)}
                 </div>
               `;
             }).join('') : '<div class="bg-white rounded-2xl p-6 text-center text-xs text-slate-400 border border-slate-200">No pending alerts right now.</div>'}
