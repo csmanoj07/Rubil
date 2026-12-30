@@ -393,11 +393,13 @@
       const notesEl = document.getElementById('calcNotes');
       if (notesEl) {
         const notes = [];
-        if (feeAmount > 0) notes.push(`• Processing fee of ${formatINR(feeAmount)} payable in advance.`);
+        if (feeAmount > 0) notes.push(`• Processing fee of ${formatINR(feeAmount)} deducted in advance.`);
         if (advanceInterest > 0) notes.push(`• First month's interest of ${formatINR(advanceInterest)} deducted in advance.`);
         if (feeAmount > 0 || advanceInterest > 0) notes.push(`• Net disbursed amount: ${formatINR(netDisbursed)}.`);
         if (interestYes && repayType === 'One Installment') {
-          notes.push(`• Interest of ${formatINR(totalInterest)} payable ${intMethod === 'Monthly' ? 'monthly' : 'with principal'}.`);
+          notes.push(intMethod === 'Monthly'
+            ? `• Interest of ${formatINR(monthlyInt)} payable monthly.`
+            : `• Interest of ${formatINR(totalInterest)} payable with principal.`);
         } else if (repayType === 'EMI' && tenureMonths > 0) {
           notes.push(`• Monthly payments (EMI) of ${formatINR(Math.round((amount + totalInterest) / tenureMonths))}.`);
         } else if (repayType === 'EDI' && tenureMonths > 0) {
